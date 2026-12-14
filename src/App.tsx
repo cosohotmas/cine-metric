@@ -557,8 +557,9 @@ function getClientKstDate(): string {
 }
 
 export default function App() {
-  // Live KOBIS state (automatically synced daily)
+  // Live KOBIS & TMDB state (automatically synced daily)
   const [kobisItems, setKobisItems] = useState<MediaItem[]>([]);
+  const [liveCatalogItems, setLiveCatalogItems] = useState<MediaItem[]>([]);
   const [kobisDate, setKobisDate] = useState<string | null>(null);
   const [kobisKstDate, setKobisKstDate] = useState<string | null>(null);
   const [kobisLastFetchedAt, setKobisLastFetchedAt] = useState<number>(0);
@@ -799,11 +800,32 @@ export default function App() {
     );
   }, [authUser, authReady, cloudSyncing, dailySnapshots]);
 
+  const fetchLiveCatalog = useCallback(async (force = false) => {
+    try {
+      const res = await fetch(`/api/catalog/live${force ? "?force=1" : ""}`);
+      const { data } = await safeParseJsonResponse<{
+        items?: MediaItem[];
+        kobisTargetDate?: string | null;
+      }>(res);
+      if (res.ok && data && Array.isArray(data.items) && data.items.length > 0) {
+        setLiveCatalogItems(data.items);
+        if (typeof data.kobisTargetDate === "string" && data.kobisTargetDate) {
+          setKobisDate((prev) => prev ?? data.kobisTargetDate ?? null);
+        }
+      }
+    } catch {
+      // Keep local/KOBIS catalog available if network is offline
+    }
+  }, []);
+
   const fetchKobisDaily = useCallback(
     async (force = false) => {
       setKobisLoading(true);
       try {
-        const res = await fetch(`/api/kobis/daily${force ? "?force=1" : ""}`);
+        const [res] = await Promise.all([
+          fetch(`/api/kobis/daily${force ? "?force=1" : ""}`),
+          force ? fetchLiveCatalog(true) : Promise.resolve(),
+        ]);
         const { data } = await safeParseJsonResponse<{
           items?: MediaItem[];
           targetDate?: string;
@@ -822,13 +844,14 @@ export default function App() {
         setKobisLoading(false);
       }
     },
-    [fetchDailySnapshots]
+    [fetchDailySnapshots, fetchLiveCatalog]
   );
 
   useEffect(() => {
     void fetchKobisDaily(false);
+    void fetchLiveCatalog(false);
     void fetchDailySnapshots();
-  }, [fetchKobisDaily, fetchDailySnapshots]);
+  }, [fetchKobisDaily, fetchLiveCatalog, fetchDailySnapshots]);
 
   // Automatic daily client sync: refresh on KST calendar rollover, 6-hour interval, or tab focus after a new day
   useEffect(() => {
@@ -837,6 +860,7 @@ export default function App() {
       const stale = Date.now() - kobisLastFetchedAt >= 6 * 60 * 60 * 1000;
       if (!kobisKstDate || kobisKstDate !== todayKst || stale) {
         void fetchKobisDaily(false);
+        void fetchLiveCatalog(false);
       }
     };
     const timer = window.setInterval(checkAndSync, 30 * 60 * 1000);
@@ -848,29 +872,63 @@ export default function App() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [fetchKobisDaily, kobisKstDate, kobisLastFetchedAt]);
+  }, [fetchKobisDaily, fetchLiveCatalog, kobisKstDate, kobisLastFetchedAt]);
 
-  // Merged 20-year catalog (Live KOBIS 2026 + Recent 2023-2025 + 20-Year Archive 2006-2022 + Searched)
+  // Merged 20-year + live factual catalog (Live KOBIS + Live TMDB KR/OTT + Curated 20Y + Searched)
   const catalog = useMemo(() => {
     const map = new Map<string, MediaItem>();
+    const liveByKey = new Map<string, MediaItem>();
+    for (const item of liveCatalogItems) {
+      liveByKey.set(item.title.replace(/\s+/g, ""), item);
+    }
+
     for (const item of kobisItems) {
       map.set(item.title.replace(/\s+/g, ""), item);
     }
-    for (const item of KOREAN_CATALOG) {
+    for (const item of [...KOREAN_CATALOG, ...KOREAN_ARCHIVE_20Y]) {
       const key = item.title.replace(/\s+/g, "");
-      if (!map.has(key)) map.set(key, item);
+      if (map.has(key)) continue;
+      const liveEnriched = liveByKey.get(key);
+      if (liveEnriched) {
+        map.set(key, {
+          ...item,
+          posterUrl: item.posterUrl || liveEnriched.posterUrl,
+          posterLicenseNote: item.posterLicenseNote || liveEnriched.posterLicenseNote,
+          platforms: Array.from(new Set<PlatformName>([...item.platforms, ...liveEnriched.platforms])),
+          tmdbMeta: liveEnriched.tmdbMeta ?? item.tmdbMeta,
+          groundingSources:
+            liveEnriched.groundingSources && liveEnriched.groundingSources.length > 0
+              ? liveEnriched.groundingSources
+              : item.groundingSources,
+          evidenceRefs: liveEnriched.evidenceRefs ?? item.evidenceRefs,
+        });
+      } else {
+        map.set(key, item);
+      }
     }
-    for (const item of KOREAN_ARCHIVE_20Y) {
+    for (const item of liveCatalogItems) {
       const key = item.title.replace(/\s+/g, "");
-      if (!map.has(key)) map.set(key, item);
+      if (!map.has(key)) {
+        map.set(key, item);
+      }
     }
     for (const item of searchedItems) {
       const key = item.title.replace(/\s+/g, "");
       const existing = map.get(key);
-      map.set(key, existing ? { ...existing, ...item, kobisMeta: existing.kobisMeta } : item);
+      map.set(
+        key,
+        existing
+          ? {
+              ...existing,
+              ...item,
+              kobisMeta: existing.kobisMeta,
+              tmdbMeta: item.tmdbMeta ?? existing.tmdbMeta,
+            }
+          : item
+      );
     }
     return Array.from(map.values());
-  }, [kobisItems, searchedItems]);
+  }, [kobisItems, liveCatalogItems, searchedItems]);
 
   // Active watch log switches seamlessly between personal Firestore log (signed in) and local storage (guest)
   const activeWatchedLog = useMemo(
@@ -1178,6 +1236,7 @@ export default function App() {
           typeof data.verifiedAt === "string" ? data.verifiedAt : getClientKstDate(),
         isUserSearched: true,
         kobisMeta: existing?.kobisMeta,
+        tmdbMeta: data.tmdbMeta ?? existing?.tmdbMeta,
       };
 
       setSearchedItems((prev) => {
@@ -1616,6 +1675,7 @@ export default function App() {
           typeof data.verifiedAt === "string" ? data.verifiedAt : getClientKstDate(),
         isUserSearched: true,
         kobisMeta: existing?.kobisMeta,
+        tmdbMeta: data.tmdbMeta ?? existing?.tmdbMeta,
       };
 
       setSearchedReviewItem(newItem);
@@ -1941,10 +2001,10 @@ export default function App() {
     {
       id: "ranking",
       shortLabel: "박스오피스·OTT",
-      title: "국내 박스오피스 · OTT · 20년 명작 DB",
+      title: `국내 박스오피스 · TMDB OTT · 20년 명작 DB (${catalog.length}편)`,
       subtitle: kobisDate
-        ? `매일 자동 동기화 (${kobisDate}) · 2006~2026 영화 아카이브 통합`
-        : "스포트라이트 레일 · 3D 커버플로우 HUD · 20년 영화 DB",
+        ? `KOBIS (${kobisDate}) · TMDB 한국 OTT 실시간 동기화 · 총 ${catalog.length}편`
+        : `스포트라이트 레일 · 3D 커버플로우 HUD · 실시간 ${catalog.length}편`,
       render: () => (
         <FuturisticChartBoard
           theme="studio"
@@ -3518,10 +3578,10 @@ export default function App() {
           <section id="ranking" className="space-y-4 scroll-mt-20">
             <div>
               <h2 className="font-display text-2xl font-bold text-[#2E2320]">
-                국내 박스오피스 · OTT 시청률 차트
+                국내 박스오피스 · TMDB OTT 차트 ({catalog.length}편)
               </h2>
               <p className="text-xs text-[#73625C] mt-1">
-                스포트라이트 랭킹 레일, 3D 커버플로우 HUD, 시네마 매트릭스 뷰로 고화질 포스터와 실시간 지표를 탐색하세요.
+                KOBIS 박스오피스, TMDB 한국 OTT·개봉작 실시간 데이터 및 20년 명작 아카이브를 고화질 포스터와 함께 탐색하세요.
               </p>
             </div>
 

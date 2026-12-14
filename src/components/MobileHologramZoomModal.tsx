@@ -46,6 +46,7 @@ const CHUNK_TYPE_LABELS: Record<RagEvidenceRef["chunkType"], string> = {
   pros_cons: "장단점 요약",
   web_grounding: "실시간 웹 근거",
   kmdb_archive: "한국영상자료원 KMDb",
+  tmdb_meta: "TMDB 공식 메타·OTT",
 };
 
 export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = ({
@@ -549,6 +550,11 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
                 {item.pros[0] && (
                   <p className="text-[11px] text-[#34D399] line-clamp-1">
                     + {item.pros[0]}
+                  </p>
+                )}
+                {item.tmdbMeta && item.tmdbMeta.voteAverage > 0 && (
+                  <p className="text-[10px] font-mono-tabular text-[#F5C068]">
+                    TMDB 공식 평점 ★{item.tmdbMeta.voteAverage}/10 · 참여 {item.tmdbMeta.voteCount.toLocaleString()}명
                   </p>
                 )}
                 {(item.sourceSummary || item.verifiedAt) && (

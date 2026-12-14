@@ -57,7 +57,7 @@ export interface GroundingSource {
 
 export interface RagEvidenceRef {
   sourceName: string;
-  chunkType: "overview" | "kobis_stat" | "review_quote" | "pros_cons" | "web_grounding" | "kmdb_archive";
+  chunkType: "overview" | "kobis_stat" | "review_quote" | "pros_cons" | "web_grounding" | "kmdb_archive" | "tmdb_meta";
   snippet: string;
   capturedAt: string;
   sourceUrl?: string;
@@ -116,6 +116,15 @@ export interface MediaItem {
     targetDate: string;
     rawGenre: string;
   };
+  tmdbMeta?: {
+    tmdbId: number;
+    mediaType: "movie" | "tv";
+    voteAverage: number;
+    voteCount: number;
+    popularity: number;
+    releaseDate?: string;
+    tmdbUrl: string;
+  };
 }
 
 export interface WatchedEntry {
@@ -144,6 +153,10 @@ export interface AiRecommendationCard {
   verifiedAt?: string;
   crossCheckStatus?: "DB+웹 교차검증" | "DB 사실 기반" | "실시간 웹 검색";
   evidenceRefs?: RagEvidenceRef[];
+  posterUrl?: string;
+  posterLicenseNote?: string;
+  tmdbUrl?: string;
+  platforms?: PlatformName[];
 }
 
 export interface AiAgentMessage {

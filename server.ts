@@ -206,6 +206,7 @@ const ALLOWED_POSTER_HOSTS = new Set([
   "static.tvmaze.com",
   "upload.wikimedia.org",
   "www.kobis.or.kr",
+  "image.tmdb.org",
 ]);
 
 interface KobisRawMovie {
@@ -262,14 +263,14 @@ function deriveAxesFromKobis(rawGenre: string, rank: number) {
       rewatch: Math.round(base - 4),
       pacing: Math.round(isThriller ? 89 : 80),
     },
-    moods: isThriller
+    moods: (isThriller
       ? ["짜릿한 긴장감", "두뇌 회전·추리"]
       : isComedy
       ? ["가볍고 유쾌한", "설레는 로맨스"]
-      : ["깊은 여운·감동", "통쾌한 카타르시스"],
-    situations: isComedy
+      : ["깊은 여운·감동", "통쾌한 카타르시스"]) as MediaItem["moods"],
+    situations: (isComedy
       ? ["가족 다 같이", "퇴근 후 가볍게 1편", "연인·친구와 함께"]
-      : ["주말 밤 정주행", "연인·친구와 함께", "혼자 야식 먹으며"],
+      : ["주말 밤 정주행", "연인·친구와 함께", "혼자 야식 먹으며"]) as MediaItem["situations"],
   };
 }
 
@@ -278,6 +279,84 @@ function getKstDateString(): string {
 }
 
 const KOBIS_SYNC_TTL_MS = 6 * 60 * 60 * 1000;
+
+interface KobisMovieDetail {
+  director?: string;
+  showTm?: string;
+  genreNm?: string;
+  movieNmEn?: string;
+  prdtYear?: string;
+}
+
+const kobisMovieDetailCache = new Map<string, KobisMovieDetail>();
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const run = async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()));
+  return results;
+}
+
+async function fetchKobisMovieDetail(movieCd?: string): Promise<KobisMovieDetail | null> {
+  const kobisKey = process.env.KOBIS_API_KEY?.trim();
+  if (!kobisKey || kobisKey === "MY_KOBIS_API_KEY") return null;
+  const cleanCd = (movieCd ?? "").trim();
+  if (!/^\d{4,12}$/.test(cleanCd)) return null;
+  if (kobisMovieDetailCache.has(cleanCd)) {
+    return kobisMovieDetailCache.get(cleanCd) ?? null;
+  }
+  try {
+    const res = await fetch(
+      `https://www.kobis.or.kr/kobisopenapi/webservice/rest/movie/searchMovieInfo.json?key=${encodeURIComponent(
+        kobisKey
+      )}&movieCd=${encodeURIComponent(cleanCd)}`
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      movieInfoResult?: {
+        movieInfo?: {
+          movieNmEn?: string;
+          showTm?: string;
+          prdtYear?: string;
+          genres?: Array<{ genreNm?: string }>;
+          directors?: Array<{ peopleNm?: string }>;
+        };
+      };
+    };
+    const info = json.movieInfoResult?.movieInfo;
+    if (!info) return null;
+    const detail: KobisMovieDetail = {
+      director: (info.directors ?? [])
+        .map((d) => d.peopleNm?.trim())
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(", "),
+      showTm: info.showTm?.trim() || undefined,
+      genreNm: (info.genres ?? [])
+        .map((g) => g.genreNm?.trim())
+        .filter(Boolean)
+        .join(", "),
+      movieNmEn: info.movieNmEn?.trim() || undefined,
+      prdtYear: info.prdtYear?.trim() || undefined,
+    };
+    if (kobisMovieDetailCache.size < 400) {
+      kobisMovieDetailCache.set(cleanCd, detail);
+    }
+    return detail;
+  } catch {
+    return null;
+  }
+}
 
 let kobisCache: {
   fetchedAt: number;
@@ -310,57 +389,78 @@ async function syncKobisDaily(force = false) {
     return { ...result, cached: false };
   }
 
-  const getYesterdayKstCompact = (): string => {
-    const kstNow = new Date(Date.now() + 9 * 60 * 60 * 1000 - 24 * 60 * 60 * 1000);
+  const getKstCompactOffset = (daysAgo: number): string => {
+    const kstNow = new Date(Date.now() + 9 * 60 * 60 * 1000 - daysAgo * 24 * 60 * 60 * 1000);
     return kstNow.toISOString().slice(0, 10).replace(/-/g, "");
   };
 
-  const fetchOfficialKobisFallback = async (): Promise<{
+  const fetchOfficialKobisFallback = async (mode: "daily" | "weekly"): Promise<{
     rawList: KobisRawMovie[];
     targetDate: string;
   } | null> => {
     const kobisKey = process.env.KOBIS_API_KEY?.trim();
     if (!kobisKey || kobisKey === "MY_KOBIS_API_KEY") return null;
-    const targetDt = getYesterdayKstCompact();
-    const openRes = await fetch(
-      `https://www.kobis.or.kr/kobisopenapi/webservice/rest/boxoffice/searchDailyBoxOfficeList.json?key=${encodeURIComponent(
-        kobisKey
-      )}&targetDt=${targetDt}`
-    );
-    if (!openRes.ok) return null;
-    const json = (await openRes.json()) as {
-      boxOfficeResult?: {
-        showRange?: string;
-        dailyBoxOfficeList?: Array<{
-          rank?: string;
-          rankInten?: string;
-          movieCd?: string;
-          movieNm?: string;
-          openDt?: string;
-          audiCnt?: string;
-          audiAcc?: string;
-          scrnCnt?: string;
-          showCnt?: string;
-        }>;
+    const targetDt = getKstCompactOffset(mode === "daily" ? 1 : 7);
+    const endpoint =
+      mode === "daily"
+        ? "searchDailyBoxOfficeList.json"
+        : "searchWeeklyBoxOfficeList.json";
+    const extra = mode === "weekly" ? "&weekGb=0" : "";
+    try {
+      const openRes = await fetch(
+        `https://www.kobis.or.kr/kobisopenapi/webservice/rest/boxoffice/${endpoint}?key=${encodeURIComponent(
+          kobisKey
+        )}&targetDt=${targetDt}${extra}`
+      );
+      if (!openRes.ok) return null;
+      const json = (await openRes.json()) as {
+        boxOfficeResult?: {
+          dailyBoxOfficeList?: Array<{
+            rank?: string;
+            rankInten?: string;
+            movieCd?: string;
+            movieNm?: string;
+            openDt?: string;
+            audiCnt?: string;
+            audiAcc?: string;
+            scrnCnt?: string;
+            showCnt?: string;
+          }>;
+          weeklyBoxOfficeList?: Array<{
+            rank?: string;
+            rankInten?: string;
+            movieCd?: string;
+            movieNm?: string;
+            openDt?: string;
+            audiCnt?: string;
+            audiAcc?: string;
+            scrnCnt?: string;
+            showCnt?: string;
+          }>;
+        };
       };
-    };
-    const list = json.boxOfficeResult?.dailyBoxOfficeList ?? [];
-    if (list.length === 0) return null;
-    return {
-      targetDate: `${targetDt.slice(0, 4)}-${targetDt.slice(4, 6)}-${targetDt.slice(6, 8)}`,
-      rawList: list.map((m) => ({
-        movieCd: m.movieCd,
-        movieNm: m.movieNm,
-        openDt: m.openDt,
-        rank: Number(m.rank) || 0,
-        rankInten: Number(m.rankInten) || 0,
-        audiCnt: Number(m.audiCnt) || 0,
-        totalAudiCnt: Number(m.audiAcc) || 0,
-        scrnCnt: Number(m.scrnCnt) || 0,
-        showCnt: Number(m.showCnt) || 0,
-        genre: "드라마",
-      })),
-    };
+      const list =
+        (mode === "daily"
+          ? json.boxOfficeResult?.dailyBoxOfficeList
+          : json.boxOfficeResult?.weeklyBoxOfficeList) ?? [];
+      if (list.length === 0) return null;
+      return {
+        targetDate: `${targetDt.slice(0, 4)}-${targetDt.slice(4, 6)}-${targetDt.slice(6, 8)}`,
+        rawList: list.map((m) => ({
+          movieCd: m.movieCd,
+          movieNm: m.movieNm,
+          openDt: m.openDt,
+          rank: Number(m.rank) || 0,
+          rankInten: Number(m.rankInten) || 0,
+          audiCnt: Number(m.audiCnt) || 0,
+          totalAudiCnt: Number(m.audiAcc) || 0,
+          scrnCnt: Number(m.scrnCnt) || 0,
+          showCnt: Number(m.showCnt) || 0,
+        })),
+      };
+    } catch {
+      return null;
+    }
   };
 
   const runSync = async () => {
@@ -391,10 +491,30 @@ async function syncKobisDaily(force = false) {
     }
 
     if (rawList.length === 0) {
-      const fallback = await fetchOfficialKobisFallback();
+      const fallback = await fetchOfficialKobisFallback("daily");
       if (fallback) {
         rawList = fallback.rawList;
         fallbackTargetDate = fallback.targetDate;
+      }
+    }
+
+    // Also pull weekly box office via official KOBIS_API_KEY to capture weekend / additional theatrical films
+    if (process.env.KOBIS_API_KEY?.trim()) {
+      const weekly = await fetchOfficialKobisFallback("weekly");
+      if (weekly && weekly.rawList.length > 0) {
+        const seenCodes = new Set(rawList.map((m) => m.movieCd).filter(Boolean));
+        const seenTitles = new Set(rawList.map((m) => normalizeWorkKey(m.movieNm || "")));
+        let extraRank = rawList.length;
+        for (const wm of weekly.rawList) {
+          const titleKey = normalizeWorkKey(wm.movieNm || "");
+          if ((wm.movieCd && seenCodes.has(wm.movieCd)) || (titleKey && seenTitles.has(titleKey))) {
+            continue;
+          }
+          extraRank += 1;
+          rawList.push({ ...wm, rank: extraRank });
+          if (wm.movieCd) seenCodes.add(wm.movieCd);
+          if (titleKey) seenTitles.add(titleKey);
+        }
       }
     }
 
@@ -402,10 +522,29 @@ async function syncKobisDaily(force = false) {
       throw new Error("KOBIS 박스오피스 데이터를 불러오지 못했습니다.");
     }
 
+    // Enrich missing KOBIS movie details (director, genre, runtime) via official searchMovieInfo.json
+    if (process.env.KOBIS_API_KEY?.trim()) {
+      const details = await mapWithConcurrency(rawList, 5, async (m) =>
+        !m.director || !m.genre || !m.showTm ? fetchKobisMovieDetail(m.movieCd) : null
+      );
+      rawList = rawList.map((m, idx) => {
+        const det = details[idx];
+        if (!det) return m;
+        return {
+          ...m,
+          director: m.director || det.director,
+          showTm: m.showTm || det.showTm,
+          genre: m.genre || det.genreNm || "드라마",
+          movieNmEn: m.movieNmEn || det.movieNmEn,
+          prdtYear: m.prdtYear || det.prdtYear,
+        };
+      });
+    }
+
     const totalDayAudi = rawList.reduce((sum, m) => sum + (Number(m.audiCnt) || 0), 0) || 1;
     const targetDate = rawList[0]?.startDate || rawList[0]?.showDt || fallbackTargetDate || "실시간";
 
-    const items = rawList.map((m, index) => {
+    const baseItems: MediaItem[] = rawList.map((m, index) => {
       const rank = Number(m.rank) || index + 1;
       const audiCnt = Number(m.audiCnt) || 0;
       const totalAudiCnt = Number(m.totalAudiCnt) || 0;
@@ -457,7 +596,7 @@ async function syncKobisDaily(force = false) {
           : undefined,
         posterLicenseNote: fullPoster ? "KOBIS 공식 포스터" : "에디토리얼 포스터",
         viewershipMetric: `KOBIS ${rank}위 · 일 ${audiCnt.toLocaleString()}명 · 누적 ${accLabel}`,
-        popularityIndex: Math.max(76, Math.min(99, Math.round(99 - (rank - 1) * 2.2))),
+        popularityIndex: Math.max(76, Math.min(99, Math.round(99 - (rank - 1) * 1.8))),
         ratingPercent: sharePct,
         rankDelta: Number(m.rankInten) || 0,
         funScore: derived.funScore,
@@ -466,9 +605,9 @@ async function syncKobisDaily(force = false) {
         situations: derived.situations,
         criticSummary: cleanSynop
           ? `${cleanSynop}${cleanSynop.length >= 180 ? "…" : ""}`
-          : `영화진흥위원회(KOBIS) ${targetDate} 기준 일별 박스오피스 ${rank}위 상영작 (${rawGenre}).`,
+          : `영화진흥위원회(KOBIS) ${targetDate} 기준 박스오피스 ${rank}위 상영작 (${rawGenre}).`,
         pros: [
-          `KOBIS 일별 박스오피스 ${rank}위 · 일일 관객 ${audiCnt.toLocaleString()}명 (누적 ${accLabel})`,
+          `KOBIS 박스오피스 ${rank}위 · 일일 관객 ${audiCnt.toLocaleString()}명 (누적 ${accLabel})`,
           `개봉일 ${openDtLabel} · 원장르 ${rawGenre} · 감독 ${m.director || "정보 미상"}`,
         ],
         cons: [
@@ -478,7 +617,7 @@ async function syncKobisDaily(force = false) {
         ],
         sampleReviews: [],
         verifiedAt: getKstDateString(),
-        sourceSummary: `KOBIS 일별 박스오피스 ${rank}위 · ${targetDate}`,
+        sourceSummary: `KOBIS 박스오피스 ${rank}위 · ${targetDate}`,
         kobisMeta: {
           movieCd: m.movieCd || "",
           rank,
@@ -494,9 +633,55 @@ async function syncKobisDaily(force = false) {
       };
     });
 
+    // Cross-enrich KOBIS items with TMDB (high-res poster fallback, KR OTT watch providers, vote rating)
+    const tmdbMatches = getTmdbAuth()
+      ? await mapWithConcurrency(baseItems, 5, async (item) =>
+          lookupTmdbMetadata(item.title, item.originalTitle, "영화")
+        )
+      : [];
+
+    const items = baseItems.map((item, idx) => {
+      const tmdb = tmdbMatches[idx];
+      if (!tmdb) return item;
+      const mergedPlatforms = Array.from(
+        new Set<PlatformName>(["극장", ...tmdb.krPlatforms])
+      );
+      const tmdbMetricNote =
+        tmdb.voteAverage && tmdb.voteCount
+          ? `TMDB 평점 ★${tmdb.voteAverage}/10 (${tmdb.voteCount.toLocaleString()}명)`
+          : null;
+      return {
+        ...item,
+        originalTitle: item.originalTitle || tmdb.originalTitle || item.title,
+        platforms: mergedPlatforms,
+        posterUrl: item.posterUrl || tmdb.posterUrl,
+        posterLicenseNote: item.posterUrl
+          ? item.posterLicenseNote
+          : tmdb.posterLicenseNote || item.posterLicenseNote,
+        criticSummary:
+          item.criticSummary.startsWith("영화진흥위원회(KOBIS)") && tmdb.overview
+            ? tmdb.overview.slice(0, 220)
+            : item.criticSummary,
+        pros: tmdbMetricNote ? [...item.pros, tmdbMetricNote] : item.pros,
+        sourceSummary: tmdb.voteAverage
+          ? `KOBIS ${item.kobisMeta?.rank}위 · TMDB ★${tmdb.voteAverage}`
+          : item.sourceSummary,
+        groundingSources: [{ title: `TMDB (${tmdb.title})`, uri: tmdb.tmdbUrl }],
+        tmdbMeta: {
+          tmdbId: tmdb.tmdbId,
+          mediaType: tmdb.mediaType,
+          voteAverage: tmdb.voteAverage ?? 0,
+          voteCount: tmdb.voteCount ?? 0,
+          popularity: tmdb.popularity ?? 0,
+          releaseDate: tmdb.releaseDate,
+          tmdbUrl: tmdb.tmdbUrl,
+        },
+      };
+    });
+
     const todayKstSynced = getKstDateString();
-    ragEngine.upsertManyWorks(items as MediaItem[], getAiClientSafe());
-    ragEngine.recordDailySnapshots(items as MediaItem[], todayKstSynced, "KOBIS 일별 박스오피스");
+    ragEngine.upsertManyWorks(items, getAiClientSafe());
+    ragEngine.recordDailySnapshots(items.slice(0, 10), todayKstSynced, "KOBIS 일별 박스오피스");
 
     const snapshot = {
       fetchedAt: Date.now(),
@@ -517,7 +702,211 @@ async function syncKobisDaily(force = false) {
   return { ...result, cached: false };
 }
 
-async function resolveLicensedPoster(title: string, originalTitle?: string): Promise<{ posterUrl?: string; posterLicenseNote?: string }> {
+function getTmdbAuth(): { mode: "bearer" | "apiKey"; value: string } | null {
+  const raw = process.env.TMDB_API_KEY?.trim();
+  if (!raw || raw === "MY_TMDB_API_KEY") return null;
+  if (raw.startsWith("eyJ") || raw.includes(".")) {
+    return { mode: "bearer", value: raw };
+  }
+  return { mode: "apiKey", value: raw };
+}
+
+async function fetchTmdbJson<T = Record<string, unknown>>(
+  apiPath: string,
+  params: Record<string, string> = {}
+): Promise<T | null> {
+  const auth = getTmdbAuth();
+  if (!auth) return null;
+
+  const url = new URL(`https://api.themoviedb.org/3${apiPath}`);
+  for (const [k, v] of Object.entries(params)) {
+    url.searchParams.set(k, v);
+  }
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "User-Agent": "CineMetricApp/1.0",
+  };
+  if (auth.mode === "bearer") {
+    headers.Authorization = `Bearer ${auth.value}`;
+  } else {
+    url.searchParams.set("api_key", auth.value);
+  }
+
+  try {
+    const res = await fetch(url.toString(), { headers });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function mapTmdbKrProviderName(providerId?: number, providerName?: string): PlatformName | null {
+  const name = (providerName ?? "").toLowerCase();
+  if (providerId === 8 || name.includes("netflix")) return "Netflix";
+  if (providerId === 337 || name.includes("disney")) return "Disney+";
+  if (providerId === 356 || name.includes("wavve")) return "Wavve";
+  if (providerId === 1883 || name.includes("tving")) return "TVING";
+  if (name.includes("coupang")) return "Coupang Play";
+  return null;
+}
+
+interface TmdbEnrichmentResult {
+  tmdbId: number;
+  mediaType: "movie" | "tv";
+  title: string;
+  originalTitle?: string;
+  year?: number;
+  releaseDate?: string;
+  posterUrl?: string;
+  posterLicenseNote?: string;
+  krPlatforms: PlatformName[];
+  voteAverage?: number;
+  voteCount?: number;
+  popularity?: number;
+  overview?: string;
+  tmdbUrl: string;
+}
+
+const tmdbLookupCache = new Map<string, TmdbEnrichmentResult | null>();
+
+async function lookupTmdbMetadata(
+  title: string,
+  originalTitle?: string,
+  preferredType?: "영화" | "OTT 시리즈"
+): Promise<TmdbEnrichmentResult | null> {
+  if (!getTmdbAuth()) return null;
+  const cacheKey = `${title.trim().toLowerCase()}__${(originalTitle ?? "").trim().toLowerCase()}__${preferredType ?? ""}`;
+  if (tmdbLookupCache.has(cacheKey)) {
+    return tmdbLookupCache.get(cacheKey) ?? null;
+  }
+
+  const queries = [title, originalTitle].filter((v): v is string => Boolean(v && v.trim()));
+  let chosen: {
+    id: number;
+    media_type?: string;
+    poster_path?: string;
+    title?: string;
+    name?: string;
+    original_title?: string;
+    original_name?: string;
+    release_date?: string;
+    first_air_date?: string;
+    vote_average?: number;
+    vote_count?: number;
+    popularity?: number;
+    overview?: string;
+  } | null = null;
+
+  for (const q of queries) {
+    const searchRes = await fetchTmdbJson<{
+      results?: Array<{
+        id?: number;
+        media_type?: string;
+        poster_path?: string;
+        title?: string;
+        name?: string;
+        original_title?: string;
+        original_name?: string;
+        release_date?: string;
+        first_air_date?: string;
+        vote_average?: number;
+        vote_count?: number;
+        popularity?: number;
+        overview?: string;
+      }>;
+    }>("/search/multi", {
+      query: q,
+      language: "ko-KR",
+      include_adult: "false",
+    });
+
+    const filtered = (searchRes?.results ?? []).filter(
+      (r): r is typeof r & { id: number } =>
+        typeof r.id === "number" && (r.media_type === "movie" || r.media_type === "tv")
+    );
+    if (filtered.length === 0) continue;
+
+    const wantType = preferredType === "영화" ? "movie" : preferredType === "OTT 시리즈" ? "tv" : null;
+    chosen =
+      filtered.find((r) => (!wantType || r.media_type === wantType) && Boolean(r.poster_path)) ??
+      filtered.find((r) => Boolean(r.poster_path)) ??
+      filtered[0];
+    if (chosen) break;
+  }
+
+  if (!chosen) {
+    if (tmdbLookupCache.size < 400) tmdbLookupCache.set(cacheKey, null);
+    return null;
+  }
+
+  const mediaType: "movie" | "tv" = chosen.media_type === "tv" ? "tv" : "movie";
+  const detail = await fetchTmdbJson<{
+    id?: number;
+    title?: string;
+    name?: string;
+    original_title?: string;
+    original_name?: string;
+    poster_path?: string;
+    release_date?: string;
+    first_air_date?: string;
+    vote_average?: number;
+    vote_count?: number;
+    popularity?: number;
+    overview?: string;
+    "watch/providers"?: {
+      results?: {
+        KR?: {
+          flatrate?: Array<{ provider_id?: number; provider_name?: string }>;
+        };
+      };
+    };
+  }>(`/${mediaType}/${chosen.id}`, {
+    language: "ko-KR",
+    append_to_response: "watch/providers",
+  });
+
+  const posterPath = detail?.poster_path || chosen.poster_path;
+  const rawImgUrl = posterPath ? `https://image.tmdb.org/t/p/w500${posterPath}` : undefined;
+  const krProvidersRaw = detail?.["watch/providers"]?.results?.KR?.flatrate ?? [];
+  const krPlatforms: PlatformName[] = [];
+  for (const p of krProvidersRaw) {
+    const mapped = mapTmdbKrProviderName(p.provider_id, p.provider_name);
+    if (mapped && !krPlatforms.includes(mapped)) {
+      krPlatforms.push(mapped);
+    }
+  }
+
+  const dateStr = detail?.release_date || detail?.first_air_date || chosen.release_date || chosen.first_air_date || "";
+  const yearNum = /^\d{4}/.test(dateStr) ? Number(dateStr.slice(0, 4)) : undefined;
+
+  const result: TmdbEnrichmentResult = {
+    tmdbId: chosen.id,
+    mediaType,
+    title: detail?.title || detail?.name || chosen.title || chosen.name || title,
+    originalTitle: detail?.original_title || detail?.original_name || chosen.original_title || chosen.original_name,
+    year: yearNum,
+    releaseDate: dateStr || undefined,
+    posterUrl: rawImgUrl ? `/api/poster-proxy?url=${encodeURIComponent(rawImgUrl)}` : undefined,
+    posterLicenseNote: rawImgUrl ? "TMDB 공식 포스터" : undefined,
+    krPlatforms,
+    voteAverage: typeof detail?.vote_average === "number" ? Math.round(detail.vote_average * 10) / 10 : undefined,
+    voteCount: typeof detail?.vote_count === "number" ? detail.vote_count : undefined,
+    popularity: typeof detail?.popularity === "number" ? Math.round(detail.popularity) : chosen.popularity ? Math.round(chosen.popularity) : undefined,
+    overview: typeof detail?.overview === "string" && detail.overview.trim() ? detail.overview.trim() : undefined,
+    tmdbUrl: `https://www.themoviedb.org/${mediaType}/${chosen.id}`,
+  };
+
+  if (tmdbLookupCache.size < 400) {
+    tmdbLookupCache.set(cacheKey, result);
+  }
+  return result;
+}
+
+async function resolveTvMazePoster(
+  title: string,
+  originalTitle?: string
+): Promise<{ posterUrl?: string; posterLicenseNote?: string }> {
   const candidates = [originalTitle, title].filter((v): v is string => Boolean(v && v.trim()));
   for (const q of candidates) {
     try {
@@ -543,10 +932,383 @@ async function resolveLicensedPoster(title: string, originalTitle?: string): Pro
   return {};
 }
 
+async function resolveLicensedPoster(
+  title: string,
+  originalTitle?: string,
+  preferredType?: "영화" | "OTT 시리즈"
+): Promise<{ posterUrl?: string; posterLicenseNote?: string }> {
+  const tmdb = await lookupTmdbMetadata(title, originalTitle, preferredType);
+  if (tmdb?.posterUrl) {
+    return {
+      posterUrl: tmdb.posterUrl,
+      posterLicenseNote: tmdb.posterLicenseNote,
+    };
+  }
+  return resolveTvMazePoster(title, originalTitle);
+}
+
+interface TmdbDiscoverRow {
+  id?: number;
+  title?: string;
+  name?: string;
+  original_title?: string;
+  original_name?: string;
+  overview?: string;
+  poster_path?: string;
+  release_date?: string;
+  first_air_date?: string;
+  genre_ids?: number[];
+  vote_average?: number;
+  vote_count?: number;
+  popularity?: number;
+  origin_country?: string[];
+  original_language?: string;
+  adult?: boolean;
+}
+
+function mapTmdbGenreIds(genreIds: number[]): Exclude<GenreOption, "전체"> {
+  const set = new Set(genreIds);
+  if (set.has(10764)) return "서바이벌·예능";
+  if (set.has(53) || set.has(9648) || set.has(27)) return "스릴러·오컬트";
+  if (set.has(28) || set.has(80) || set.has(10752) || set.has(10759) || set.has(10768)) {
+    return "범죄·액션";
+  }
+  if (set.has(878) || set.has(14) || set.has(16) || set.has(10765)) return "판타지·SF";
+  if (set.has(10749) || set.has(35)) return "로맨스·코미디";
+  return "드라마·휴먼";
+}
+
+function deriveFactMetricsFromTmdb(
+  genreIds: number[],
+  voteAverage: number,
+  voteCount: number,
+  popularity: number
+) {
+  const set = new Set(genreIds);
+  const isThriller = set.has(53) || set.has(9648) || set.has(27);
+  const isAction = set.has(28) || set.has(80) || set.has(10759);
+  const isComedy = set.has(35) || set.has(10749);
+  const isDrama = set.has(18) || set.has(99) || set.has(10751) || set.has(36);
+  const isSciFi = set.has(878) || set.has(14) || set.has(10765);
+
+  const ratingBase =
+    voteCount >= 10 && voteAverage > 0
+      ? Math.round(Math.max(66, Math.min(96, voteAverage * 10 + (voteCount >= 500 ? 4 : 1))))
+      : 79;
+  const popScore = Math.round(
+    Math.max(70, Math.min(98, 66 + Math.log10(Math.max(10, popularity)) * 12))
+  );
+
+  return {
+    funScore: ratingBase,
+    popularityIndex: popScore,
+    axes: {
+      immersion: Math.round(Math.min(97, ratingBase + (isThriller || isDrama ? 4 : 1))),
+      tension: Math.round(isThriller ? Math.min(96, ratingBase + 6) : isAction ? Math.min(94, ratingBase + 4) : 58),
+      humor: Math.round(isComedy ? Math.min(94, ratingBase + 6) : 42),
+      emotion: Math.round(isDrama ? Math.min(95, ratingBase + 5) : isComedy ? 74 : 62),
+      rewatch: Math.round(Math.max(68, ratingBase - 3 + (voteCount >= 1000 ? 4 : 0))),
+      pacing: Math.round(isAction || isThriller || isSciFi ? Math.min(95, ratingBase + 4) : 78),
+    },
+    moods: (isThriller
+      ? ["짜릿한 긴장감", "두뇌 회전·추리"]
+      : isAction
+      ? ["통쾌한 카타르시스", "짜릿한 긴장감"]
+      : isComedy
+      ? ["가볍고 유쾌한", "설레는 로맨스"]
+      : ["깊은 여운·감동", "두뇌 회전·추리"]) as MediaItem["moods"],
+    situations: (isComedy
+      ? ["퇴근 후 가볍게 1편", "연인·친구와 함께", "가족 다 같이"]
+      : ["주말 밤 정주행", "혼자 야식 먹으며", "연인·친구와 함께"]) as MediaItem["situations"],
+  };
+}
+
+let tmdbCatalogCache: {
+  fetchedAt: number;
+  syncedAt: string;
+  kstDate: string;
+  liveItemsCount: number;
+} | null = null;
+let tmdbCatalogInFlight: Promise<{
+  fetchedAt: number;
+  syncedAt: string;
+  kstDate: string;
+  liveItemsCount: number;
+}> | null = null;
+
+async function syncTmdbLiveCatalog(force = false) {
+  const todayKst = getKstDateString();
+  if (
+    !force &&
+    tmdbCatalogCache &&
+    tmdbCatalogCache.kstDate === todayKst &&
+    Date.now() - tmdbCatalogCache.fetchedAt < KOBIS_SYNC_TTL_MS
+  ) {
+    return { ...tmdbCatalogCache, cached: true };
+  }
+
+  if (tmdbCatalogInFlight && !force) {
+    const res = await tmdbCatalogInFlight;
+    return { ...res, cached: false };
+  }
+
+  const runSync = async () => {
+    if (!getTmdbAuth()) {
+      return {
+        fetchedAt: Date.now(),
+        syncedAt: new Date().toISOString(),
+        kstDate: todayKst,
+        liveItemsCount: 0,
+      };
+    }
+
+    const feedSpecs: Array<{
+      path: string;
+      params: Record<string, string>;
+      mediaType: "movie" | "tv";
+      tagPlatform?: PlatformName;
+      isTheatrical?: boolean;
+    }> = [
+      { path: "/movie/now_playing", params: { language: "ko-KR", region: "KR", page: "1" }, mediaType: "movie", tagPlatform: "극장", isTheatrical: true },
+      { path: "/movie/now_playing", params: { language: "ko-KR", region: "KR", page: "2" }, mediaType: "movie", tagPlatform: "극장", isTheatrical: true },
+      { path: "/trending/movie/week", params: { language: "ko-KR", page: "1" }, mediaType: "movie" },
+      { path: "/trending/tv/week", params: { language: "ko-KR", page: "1" }, mediaType: "tv" },
+      { path: "/discover/movie", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie" },
+      { path: "/discover/movie", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "2" }, mediaType: "movie" },
+      { path: "/discover/movie", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "vote_average.desc", "vote_count.gte": "300", include_adult: "false", page: "1" }, mediaType: "movie" },
+      { path: "/discover/tv", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv" },
+      { path: "/discover/tv", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "2" }, mediaType: "tv" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Netflix" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "1883", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "TVING" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "337", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Disney+" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "356", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Wavve" },
+      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "Netflix" },
+      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "1883", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "TVING" },
+      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "337", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "Disney+" },
+    ];
+
+    const feedResponses = await mapWithConcurrency(feedSpecs, 6, async (spec) => {
+      const data = await fetchTmdbJson<{ results?: TmdbDiscoverRow[] }>(spec.path, spec.params);
+      return { spec, rows: data?.results ?? [] };
+    });
+
+    const aggregated = new Map<
+      string,
+      {
+        row: TmdbDiscoverRow;
+        mediaType: "movie" | "tv";
+        platforms: Set<PlatformName>;
+        isTheatrical: boolean;
+      }
+    >();
+
+    for (const { spec, rows } of feedResponses) {
+      for (const row of rows) {
+        if (!row.id || row.adult) continue;
+        const title = (row.title || row.name || "").trim();
+        if (!title || (!row.poster_path && (row.vote_count ?? 0) < 10)) continue;
+        const key = `${spec.mediaType}:${row.id}`;
+        const existing = aggregated.get(key);
+        if (existing) {
+          if (spec.tagPlatform) existing.platforms.add(spec.tagPlatform);
+          if (spec.isTheatrical) existing.isTheatrical = true;
+          if (!existing.row.overview && row.overview) existing.row.overview = row.overview;
+        } else {
+          const platforms = new Set<PlatformName>();
+          if (spec.tagPlatform) platforms.add(spec.tagPlatform);
+          aggregated.set(key, {
+            row,
+            mediaType: spec.mediaType,
+            platforms,
+            isTheatrical: Boolean(spec.isTheatrical),
+          });
+        }
+      }
+    }
+
+    const liveItems: MediaItem[] = [];
+    for (const entry of aggregated.values()) {
+      const { row, mediaType, platforms, isTheatrical } = entry;
+      const title = (row.title || row.name || "").trim();
+      const origTitle = (row.original_title || row.original_name || title).trim();
+      const dateStr = (row.release_date || row.first_air_date || "").trim();
+      const yearNum = /^\d{4}/.test(dateStr) ? Number(dateStr.slice(0, 4)) : 2025;
+      const voteAvg = Math.round((Number(row.vote_average) || 0) * 10) / 10;
+      const voteCnt = Math.round(Number(row.vote_count) || 0);
+      const popVal = Math.round(Number(row.popularity) || 0);
+      const genreIds = Array.isArray(row.genre_ids) ? row.genre_ids : [];
+      const mappedGenre = mapTmdbGenreIds(genreIds);
+      const derived = deriveFactMetricsFromTmdb(genreIds, voteAvg, voteCnt, popVal);
+
+      if (platforms.size === 0) {
+        if (mediaType === "movie" && (isTheatrical || yearNum >= 2025)) {
+          platforms.add("극장");
+        } else {
+          platforms.add("Netflix");
+        }
+      }
+      const finalPlatforms = Array.from(platforms);
+      const rawPoster = row.poster_path ? `https://image.tmdb.org/t/p/w500${row.poster_path}` : undefined;
+      const posterUrl = rawPoster ? `/api/poster-proxy?url=${encodeURIComponent(rawPoster)}` : undefined;
+      const tmdbUrl = `https://www.themoviedb.org/${mediaType}/${row.id}`;
+      const metricText =
+        voteCnt > 0 && voteAvg > 0
+          ? `TMDB ★${voteAvg}/10 · 평가 ${voteCnt.toLocaleString()}명`
+          : `TMDB 화제도 ${popVal} · ${dateStr || `${yearNum}년`}`;
+
+      liveItems.push({
+        id: `tmdb-${mediaType}-${row.id}`,
+        title,
+        originalTitle: origTitle,
+        type: mediaType === "movie" ? "영화" : "OTT 시리즈",
+        year: yearNum,
+        platforms: finalPlatforms,
+        genre: mappedGenre,
+        runtimeLabel: mediaType === "movie" ? (dateStr ? `${dateStr.slice(0, 7)} 개봉` : "영화") : "OTT 시리즈",
+        posterUrl,
+        posterLicenseNote: posterUrl ? "TMDB 공식 포스터" : undefined,
+        viewershipMetric: metricText,
+        popularityIndex: derived.popularityIndex,
+        ratingPercent: voteAvg > 0 ? Number((voteAvg * 10).toFixed(1)) : 75,
+        rankDelta: 0,
+        funScore: derived.funScore,
+        axes: derived.axes,
+        moods: derived.moods,
+        situations: derived.situations,
+        criticSummary:
+          row.overview?.trim() ||
+          `TMDB 공식 등록 ${mediaType === "movie" ? "영화" : "시리즈"} (${yearNum}) · 평점 ★${voteAvg}/10 (${voteCnt.toLocaleString()}명 참여).`,
+        pros: [
+          `TMDB 공식 평점 ★${voteAvg}/10 (실참여자 ${voteCnt.toLocaleString()}명) · 인기도 ${popVal}`,
+          `한국 시청 가능: ${finalPlatforms.join(" · ")}${dateStr ? ` · 공개일 ${dateStr}` : ""}`,
+        ],
+        cons: [
+          `TMDB 메타·장르 기반 6축 지표 (실관람 상세 리뷰는 웹 리뷰 검색으로 즉시 조회 가능)`,
+        ],
+        sampleReviews: [],
+        groundingSources: [{ title: `TMDB 공식 DB (${title})`, uri: tmdbUrl }],
+        sourceSummary:
+          voteCnt > 0
+            ? `TMDB ★${voteAvg}/10 · 평가 ${voteCnt.toLocaleString()}명`
+            : `TMDB 공식 메타 · ${todayKst}`,
+        verifiedAt: todayKst,
+        tmdbMeta: {
+          tmdbId: row.id!,
+          mediaType,
+          voteAverage: voteAvg,
+          voteCount: voteCnt,
+          popularity: popVal,
+          releaseDate: dateStr || undefined,
+          tmdbUrl,
+        },
+      });
+    }
+
+    // Enrich up to 36 existing curated works in ragEngine that don't yet have tmdbMeta
+    const unenrichedCore = ragEngine
+      .getAllWorks()
+      .filter((w) => !w.tmdbMeta && !w.id.startsWith("tmdb-"))
+      .slice(0, 36);
+
+    if (unenrichedCore.length > 0) {
+      const enriched = await mapWithConcurrency(unenrichedCore, 6, async (w) => {
+        const tmdb = await lookupTmdbMetadata(w.title, w.originalTitle, w.type);
+        if (!tmdb) return null;
+        const mergedPlatforms = Array.from(
+          new Set<PlatformName>([...w.platforms, ...tmdb.krPlatforms])
+        );
+        const updated: MediaItem = {
+          ...w,
+          posterUrl: w.posterUrl || tmdb.posterUrl,
+          posterLicenseNote: w.posterUrl ? w.posterLicenseNote : tmdb.posterLicenseNote,
+          platforms: mergedPlatforms,
+          groundingSources: Array.from(
+            new Map(
+              [...(w.groundingSources ?? []), { title: `TMDB (${tmdb.title})`, uri: tmdb.tmdbUrl }].map(
+                (s) => [s.uri, s]
+              )
+            ).values()
+          ),
+          tmdbMeta: {
+            tmdbId: tmdb.tmdbId,
+            mediaType: tmdb.mediaType,
+            voteAverage: tmdb.voteAverage ?? 0,
+            voteCount: tmdb.voteCount ?? 0,
+            popularity: tmdb.popularity ?? 0,
+            releaseDate: tmdb.releaseDate,
+            tmdbUrl: tmdb.tmdbUrl,
+          },
+          verifiedAt: todayKst,
+        };
+        return updated;
+      });
+
+      const validEnriched = enriched.filter((x): x is MediaItem => Boolean(x));
+      if (validEnriched.length > 0) {
+        ragEngine.upsertManyWorks(validEnriched, getAiClientSafe());
+      }
+    }
+
+    if (liveItems.length > 0) {
+      ragEngine.upsertManyWorks(liveItems, getAiClientSafe());
+    }
+
+    const snapshot = {
+      fetchedAt: Date.now(),
+      syncedAt: new Date().toISOString(),
+      kstDate: todayKst,
+      liveItemsCount: liveItems.length,
+    };
+    tmdbCatalogCache = snapshot;
+    return snapshot;
+  };
+
+  tmdbCatalogInFlight = runSync().finally(() => {
+    tmdbCatalogInFlight = null;
+  });
+
+  const result = await tmdbCatalogInFlight;
+  return { ...result, cached: false };
+}
+
 export async function createApp(): Promise<express.Express> {
   ragEngine.ensureInitialized();
   const app = express();
   app.use(express.json({ limit: "2mb" }));
+
+  // Unified Live Factual Catalog endpoint (KOBIS + TMDB + Curated RAG Corpus)
+  app.get("/api/catalog/live", async (req, res) => {
+    const force = req.query.force === "1" || req.query.force === "true";
+    try {
+      await Promise.allSettled([
+        syncKobisDaily(force),
+        syncTmdbLiveCatalog(force),
+      ]);
+    } catch {
+      // Non-fatal: still return whatever works are in ragEngine
+    }
+    const allWorks = ragEngine
+      .getAllWorks()
+      .sort((a, b) => {
+        if (a.kobisMeta && b.kobisMeta) return a.kobisMeta.rank - b.kobisMeta.rank;
+        if (a.kobisMeta) return -1;
+        if (b.kobisMeta) return 1;
+        return b.popularityIndex - a.popularityIndex;
+      });
+    const stats = ragEngine.getCorpusStats();
+    res.json({
+      items: allWorks,
+      totalWorks: stats.totalWorks,
+      coreWorks: stats.coreWorks,
+      kmdbWorks: stats.kmdbWorks,
+      tmdbConfigured: Boolean(getTmdbAuth()),
+      kobisConfigured: Boolean(process.env.KOBIS_API_KEY?.trim()),
+      kobisTargetDate: kobisCache?.targetDate ?? null,
+      syncedAt: tmdbCatalogCache?.syncedAt ?? kobisCache?.syncedAt ?? new Date().toISOString(),
+      kstDate: getKstDateString(),
+      cached: Boolean(!force && tmdbCatalogCache),
+    });
+  });
 
   // Real daily snapshot time-series endpoint (zero synthetic curves)
   app.get("/api/charts/snapshots", async (req, res) => {
@@ -567,12 +1329,33 @@ export async function createApp(): Promise<express.Express> {
     res.json({
       snapshots,
       snapshotDays: stats.snapshotDays,
-      stats,
+      stats: { ...stats, tmdbConfigured: Boolean(getTmdbAuth()) },
     });
   });
 
   app.get("/api/rag/stats", (_req, res) => {
-    res.json(ragEngine.getCorpusStats());
+    res.json({
+      ...ragEngine.getCorpusStats(),
+      tmdbConfigured: Boolean(getTmdbAuth()),
+      kobisConfigured: Boolean(process.env.KOBIS_API_KEY?.trim()),
+    });
+  });
+
+  app.get("/api/tmdb/search", async (req, res) => {
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (!q) {
+      res.status(400).json({ error: "검색할 작품 제목을 입력해 주세요." });
+      return;
+    }
+    if (!getTmdbAuth()) {
+      res.status(503).json({ error: "TMDB_API_KEY가 아직 설정되지 않았습니다." });
+      return;
+    }
+    const tmdb = await lookupTmdbMetadata(q);
+    res.json({
+      configured: true,
+      result: tmdb,
+    });
   });
 
   app.get("/api/kmdb/search", (req, res) => {
@@ -1115,19 +1898,36 @@ ${historyText || "첫 대화"}`;
       }));
 
       let dbMatchedCount = 0;
-      const enrichedRecs = rawRecs.slice(0, 10).map((rec) => {
+      const topRecs = rawRecs.slice(0, 10);
+
+      // Cross-verify up to 6 recommendations missing TMDB metadata/poster in parallel
+      const tmdbCrossChecks = getTmdbAuth()
+        ? await mapWithConcurrency(topRecs.slice(0, 6), 4, async (rec) => {
+            const title = typeof rec.title === "string" ? rec.title : "";
+            if (!title) return null;
+            const key = normalizeWorkKey(title);
+            const matchedWork = candidateByKey.get(key)?.work ?? allWorksByKey.get(key);
+            if (matchedWork?.posterUrl && matchedWork?.tmdbMeta) return null;
+            const typeHint = rec.type === "영화" ? "영화" : "OTT 시리즈";
+            return lookupTmdbMetadata(title, undefined, typeHint);
+          })
+        : [];
+
+      const enrichedRecs = topRecs.map((rec, idx) => {
         const title = typeof rec.title === "string" ? rec.title : "작품";
         const key = normalizeWorkKey(title);
         const matchedCandidate = candidateByKey.get(key);
         const matchedWork = matchedCandidate?.work ?? allWorksByKey.get(key);
+        const tmdbExtra = idx < tmdbCrossChecks.length ? tmdbCrossChecks[idx] : null;
 
         if (matchedWork) dbMatchedCount += 1;
 
         const hasWeb = groundingSources.length > 0;
+        const hasTmdb = Boolean(matchedWork?.tmdbMeta || tmdbExtra);
         const crossCheckStatus: "DB+웹 교차검증" | "DB 사실 기반" | "실시간 웹 검색" =
-          matchedWork && hasWeb
+          (matchedWork || hasTmdb) && hasWeb
             ? "DB+웹 교차검증"
-            : matchedWork
+            : matchedWork || hasTmdb
             ? "DB 사실 기반"
             : "실시간 웹 검색";
 
@@ -1141,17 +1941,43 @@ ${historyText || "첫 대화"}`;
             }))
           : matchedWork?.evidenceRefs?.slice(0, 3) ?? [];
 
-        const combinedRefs = [...dbRefs, ...webRefs].slice(0, 5);
+        const tmdbRef: RagEvidenceRef[] = tmdbExtra
+          ? [
+              {
+                sourceName: "TMDB (The Movie Database)",
+                chunkType: "tmdb_meta",
+                snippet: [
+                  `${tmdbExtra.title}${tmdbExtra.year ? ` (${tmdbExtra.year})` : ""}`,
+                  tmdbExtra.voteAverage ? `평점 ★${tmdbExtra.voteAverage}/10` : "",
+                  tmdbExtra.krPlatforms.length > 0 ? `한국 OTT: ${tmdbExtra.krPlatforms.join(", ")}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                capturedAt: todayKst,
+                sourceUrl: tmdbExtra.tmdbUrl,
+              },
+            ]
+          : [];
+
+        const combinedRefs = [...dbRefs, ...tmdbRef, ...webRefs].slice(0, 5);
         const sourceSummary = matchedWork
           ? hasWeb
-            ? `${matchedWork.kobisMeta ? "KOBIS" : "사실 DB"} · 웹 검증 ${groundingSources.length}건`
+            ? `${matchedWork.kobisMeta ? "KOBIS" : matchedWork.tmdbMeta ? "TMDB" : "사실 DB"} · 웹 검증 ${groundingSources.length}건`
             : matchedCandidate?.sourceSummary ?? matchedWork.sourceSummary ?? `사실 DB · ${matchedWork.year}`
+          : tmdbExtra
+          ? `TMDB ★${tmdbExtra.voteAverage ?? "-"}${hasWeb ? ` · 웹 검증 ${groundingSources.length}건` : ""}`
           : hasWeb
           ? `실시간 웹 검색 ${groundingSources.length}건 · ${todayKst}`
           : `웹 검색 기반 · ${todayKst}`;
 
         return {
           ...rec,
+          posterUrl: matchedWork?.posterUrl || tmdbExtra?.posterUrl,
+          posterLicenseNote: matchedWork?.posterLicenseNote || tmdbExtra?.posterLicenseNote,
+          tmdbUrl: matchedWork?.tmdbMeta?.tmdbUrl || tmdbExtra?.tmdbUrl,
+          platforms:
+            matchedWork?.platforms ??
+            (tmdbExtra?.krPlatforms && tmdbExtra.krPlatforms.length > 0 ? tmdbExtra.krPlatforms : undefined),
           crossCheckStatus,
           sourceSummary,
           evidenceRefs: combinedRefs,
@@ -1374,17 +2200,22 @@ Google 검색을 사용해 "${trimmedQuery}" 작품의 실제 국내 시청률/�
       }
 
       const resolvedTitle = typeof parsed?.title === "string" && parsed.title.trim() ? parsed.title.trim() : trimmedQuery;
-      const posterInfo = await resolveLicensedPoster(
-        resolvedTitle,
-        typeof parsed?.originalTitle === "string" ? parsed.originalTitle : undefined
-      );
+      const resolvedOrigTitle = typeof parsed?.originalTitle === "string" ? parsed.originalTitle : undefined;
+      const resolvedType: "영화" | "OTT 시리즈" = parsed?.type === "영화" ? "영화" : "OTT 시리즈";
+
+      const tmdbInfo = await lookupTmdbMetadata(resolvedTitle, resolvedOrigTitle, resolvedType);
+      const posterInfo = tmdbInfo?.posterUrl
+        ? { posterUrl: tmdbInfo.posterUrl, posterLicenseNote: tmdbInfo.posterLicenseNote }
+        : await resolveTvMazePoster(resolvedTitle, resolvedOrigTitle);
 
       const validPlatforms: PlatformName[] = ["Netflix", "TVING", "Coupang Play", "Wavve", "Disney+", "극장"];
       const parsedPlatforms = Array.isArray(parsed?.platforms)
         ? parsed.platforms.filter((p): p is PlatformName => typeof p === "string" && validPlatforms.includes(p as PlatformName))
         : [];
+      const mergedTmdbPlatforms = tmdbInfo?.krPlatforms ?? [];
+      const combinedPlatforms = Array.from(new Set<PlatformName>([...mergedTmdbPlatforms, ...parsedPlatforms]));
       const finalPlatforms: PlatformName[] =
-        parsedPlatforms.length > 0 ? parsedPlatforms : existingWork?.platforms ?? ["Netflix"];
+        combinedPlatforms.length > 0 ? combinedPlatforms : existingWork?.platforms ?? ["Netflix"];
 
       const validGenres: Exclude<GenreOption, "전체">[] = [
         "스릴러·오컬트",
@@ -1399,11 +2230,22 @@ Google 검색을 사용해 "${trimmedQuery}" 작품의 실제 국내 시청률/�
         ? (rawGenre as Exclude<GenreOption, "전체">)
         : mapKobisGenre(rawGenre);
 
+      const finalGroundingSources = [
+        ...groundingSources,
+        ...(tmdbInfo
+          ? [{ title: `TMDB (${tmdbInfo.title})`, uri: tmdbInfo.tmdbUrl }]
+          : []),
+      ].slice(0, 6);
+
       const cleanExistingSummary =
         existingWork?.sourceSummary && !existingWork.sourceSummary.includes("0건")
           ? existingWork.sourceSummary
           : undefined;
-      const sourceSummary = existingWork
+      const sourceSummary = tmdbInfo
+        ? groundingSources.length > 0
+          ? `TMDB + 웹 교차검증 ${groundingSources.length}건 · ${todayKst}`
+          : `TMDB 공식 메타 · ${todayKst}`
+        : existingWork
         ? groundingSources.length > 0
           ? `DB+웹 교차검증 ${groundingSources.length}건 · ${todayKst}`
           : cleanExistingSummary ?? `CineMetric 사실 DB · ${todayKst}`
@@ -1417,17 +2259,19 @@ Google 검색을 사용해 "${trimmedQuery}" 작품의 실제 국내 시청률/�
         originalTitle:
           typeof parsed?.originalTitle === "string" && parsed.originalTitle
             ? parsed.originalTitle
-            : existingWork?.originalTitle ?? resolvedTitle,
-        type: parsed?.type === "영화" ? "영화" : "OTT 시리즈",
-        year: typeof parsed?.year === "number" ? parsed.year : existingWork?.year ?? 2025,
+            : tmdbInfo?.originalTitle ?? existingWork?.originalTitle ?? resolvedTitle,
+        type: resolvedType,
+        year: typeof parsed?.year === "number" ? parsed.year : tmdbInfo?.year ?? existingWork?.year ?? 2025,
         platforms: finalPlatforms,
         genre: finalGenre,
-        runtimeLabel: existingWork?.runtimeLabel ?? (parsed?.type === "영화" ? "극장·OTT" : "시리즈"),
+        runtimeLabel: existingWork?.runtimeLabel ?? (resolvedType === "영화" ? "극장·OTT" : "시리즈"),
         posterUrl: posterInfo.posterUrl ?? existingWork?.posterUrl,
         posterLicenseNote: posterInfo.posterLicenseNote ?? existingWork?.posterLicenseNote,
         viewershipMetric:
           typeof parsed?.viewershipMetric === "string" && parsed.viewershipMetric
             ? parsed.viewershipMetric
+            : tmdbInfo?.voteAverage
+            ? `TMDB ★${tmdbInfo.voteAverage}/10 (${(tmdbInfo.voteCount ?? 0).toLocaleString()}명)`
             : existingWork?.viewershipMetric ?? "웹 검색 실시간 집계",
         popularityIndex: Number(parsed?.popularityIndex) || existingWork?.popularityIndex || 85,
         ratingPercent: Number(parsed?.ratingPercent) || existingWork?.ratingPercent || 10,
@@ -1450,14 +2294,25 @@ Google 검색을 사용해 "${trimmedQuery}" 작품의 실제 국내 시청률/�
         criticSummary:
           typeof parsed?.criticSummary === "string" && parsed.criticSummary
             ? parsed.criticSummary
-            : existingWork?.criticSummary ?? "",
+            : tmdbInfo?.overview ?? existingWork?.criticSummary ?? "",
         pros: Array.isArray(parsed?.pros) ? (parsed.pros as string[]) : existingWork?.pros ?? [],
         cons: Array.isArray(parsed?.cons) ? (parsed.cons as string[]) : existingWork?.cons ?? [],
         sampleReviews: Array.isArray(parsed?.sampleReviews)
           ? (parsed.sampleReviews as MediaItem["sampleReviews"])
           : existingWork?.sampleReviews ?? [],
         kobisMeta: existingWork?.kobisMeta,
-        groundingSources,
+        tmdbMeta: tmdbInfo
+          ? {
+              tmdbId: tmdbInfo.tmdbId,
+              mediaType: tmdbInfo.mediaType,
+              voteAverage: tmdbInfo.voteAverage ?? 0,
+              voteCount: tmdbInfo.voteCount ?? 0,
+              popularity: tmdbInfo.popularity ?? 0,
+              releaseDate: tmdbInfo.releaseDate,
+              tmdbUrl: tmdbInfo.tmdbUrl,
+            }
+          : existingWork?.tmdbMeta,
+        groundingSources: finalGroundingSources,
         isUserSearched: true,
         sourceSummary,
         verifiedAt: todayKst,
@@ -1465,6 +2320,26 @@ Google 검색을 사용해 "${trimmedQuery}" 작품의 실제 국내 시청률/�
 
       // Auto-ingest newly searched & verified work into persistent RAG corpus
       const ingested = ragEngine.upsertWork(itemToIngest, ai);
+      const tmdbEvidence: RagEvidenceRef[] = tmdbInfo
+        ? [
+            {
+              sourceName: "TMDB (The Movie Database)",
+              chunkType: "tmdb_meta",
+              snippet: [
+                `${tmdbInfo.title}${tmdbInfo.year ? ` (${tmdbInfo.year})` : ""}`,
+                tmdbInfo.voteAverage ? `평점 ${tmdbInfo.voteAverage}/10` : "",
+                tmdbInfo.krPlatforms.length > 0
+                  ? `한국 OTT: ${tmdbInfo.krPlatforms.join(", ")}`
+                  : "한국 OTT 정보 확인",
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              capturedAt: todayKst,
+              sourceUrl: tmdbInfo.tmdbUrl,
+            },
+          ]
+        : [];
+      const finalEvidenceRefs = [...tmdbEvidence, ...(ingested.evidenceRefs ?? [])].slice(0, 6);
 
       res.json({
         ...parsed,
@@ -1474,10 +2349,11 @@ Google 검색을 사용해 "${trimmedQuery}" 작품의 실제 국내 시청률/�
         originalTitle: ingested.originalTitle,
         platforms: ingested.platforms,
         genre: ingested.genre,
-        groundingSources,
+        tmdbMeta: ingested.tmdbMeta,
+        groundingSources: finalGroundingSources,
         sourceSummary: ingested.sourceSummary,
         verifiedAt: ingested.verifiedAt,
-        evidenceRefs: ingested.evidenceRefs ?? [],
+        evidenceRefs: finalEvidenceRefs,
       });
     } catch (err) {
       const formatted = formatApiError(err);
@@ -1696,13 +2572,21 @@ async function startServer() {
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
-    // Immediate daily KOBIS box-office sync on server startup
+    // Immediate daily KOBIS box-office & TMDB live catalog sync on server startup
     void syncKobisDaily(true)
       .then((s) => {
         console.log(`[KOBIS Daily Auto-Sync] Loaded ${s.items.length} items (${s.targetDate})`);
       })
       .catch((err) => {
         console.warn("[KOBIS Daily Auto-Sync] Initial sync skipped:", err instanceof Error ? err.message : err);
+      });
+
+    void syncTmdbLiveCatalog(true)
+      .then((s) => {
+        console.log(`[TMDB Live Catalog Sync] Indexed ${s.liveItemsCount} works (${s.kstDate})`);
+      })
+      .catch((err) => {
+        console.warn("[TMDB Live Catalog Sync] Initial sync skipped:", err instanceof Error ? err.message : err);
       });
 
     // Automatic daily background check every 30 minutes (refreshes on KST date rollover or TTL)
@@ -1716,6 +2600,19 @@ async function startServer() {
         void syncKobisDaily(true)
           .then((s) => {
             console.log(`[KOBIS Daily Auto-Sync] Updated ${s.items.length} items (${s.targetDate})`);
+          })
+          .catch(() => {
+            // Retain cached snapshot on transient upstream outage
+          });
+      }
+      if (
+        !tmdbCatalogCache ||
+        tmdbCatalogCache.kstDate !== todayKst ||
+        Date.now() - tmdbCatalogCache.fetchedAt >= KOBIS_SYNC_TTL_MS
+      ) {
+        void syncTmdbLiveCatalog(true)
+          .then((s) => {
+            console.log(`[TMDB Live Catalog Sync] Updated ${s.liveItemsCount} works (${s.kstDate})`);
           })
           .catch(() => {
             // Retain cached snapshot on transient upstream outage

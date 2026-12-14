@@ -106,8 +106,14 @@ function cosineSimilarity(a: number[], b: number[]): number {
 
 function deriveSourceSummary(work: MediaItem): string {
   if (work.sourceSummary && work.sourceSummary.trim()) return work.sourceSummary.trim();
+  if (work.kobisMeta && work.tmdbMeta) {
+    return `KOBIS ${work.kobisMeta.rank}위 · TMDB ★${work.tmdbMeta.voteAverage}`;
+  }
   if (work.kobisMeta) {
     return `KOBIS 일별 박스오피스 ${work.kobisMeta.rank}위 · ${work.kobisMeta.targetDate}`;
+  }
+  if (work.tmdbMeta) {
+    return `TMDB ★${work.tmdbMeta.voteAverage}/10 · 평가 ${work.tmdbMeta.voteCount.toLocaleString()}명`;
   }
   if (work.groundingSources && work.groundingSources.length > 0) {
     return `웹 검색 검증 ${work.groundingSources.length}건 · ${work.verifiedAt ?? getKstDateString()}`;
@@ -143,7 +149,7 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
   });
 
   if (work.kobisMeta) {
-    const kobisText = `KOBIS 일별 박스오피스 기준(${work.kobisMeta.targetDate}) ${work.kobisMeta.rank}위 · 일일 관객 ${work.kobisMeta.audiCnt.toLocaleString()}명 · 누적 관객 ${work.kobisMeta.totalAudiCnt.toLocaleString()}명 · 감독 ${work.kobisMeta.director || "미상"} · 개봉 ${work.kobisMeta.openDt}`;
+    const kobisText = `KOBIS 박스오피스(${work.kobisMeta.targetDate}) ${work.kobisMeta.rank}위 · 일일 관객 ${work.kobisMeta.audiCnt.toLocaleString()}명 · 누적 관객 ${work.kobisMeta.totalAudiCnt.toLocaleString()}명 · 감독 ${work.kobisMeta.director || "미상"} · 개봉 ${work.kobisMeta.openDt}`;
     chunks.push({
       chunkId: `${workKey}__kobis`,
       workId: work.id,
@@ -154,6 +160,21 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
       sourceUrl: "https://www.kobis.or.kr/kobis/business/stat/boxs/findDailyBoxOfficeList.do",
       capturedAt,
       contentHash: hashText(kobisText),
+    });
+  }
+
+  if (work.tmdbMeta) {
+    const tmdbText = `TMDB 공식 데이터: ${work.title} (${work.year}) · 평점 ★${work.tmdbMeta.voteAverage}/10 (${work.tmdbMeta.voteCount.toLocaleString()}명 참여) · 인기도 ${Math.round(work.tmdbMeta.popularity)} · 한국 시청 플랫폼: ${work.platforms.join(", ")}${work.tmdbMeta.releaseDate ? ` · 공개일 ${work.tmdbMeta.releaseDate}` : ""}`;
+    chunks.push({
+      chunkId: `${workKey}__tmdb`,
+      workId: work.id,
+      workTitle: work.title,
+      chunkType: "tmdb_meta",
+      content: tmdbText,
+      sourceName: "TMDB (The Movie Database)",
+      sourceUrl: work.tmdbMeta.tmdbUrl,
+      capturedAt,
+      contentHash: hashText(tmdbText),
     });
   }
 
@@ -356,17 +377,24 @@ class RagFactEngine {
 
     const prev = this.store.works[key];
     const today = getKstDateString();
+    const mergedPlatforms =
+      prev?.platforms || item.platforms
+        ? Array.from(new Set<PlatformName>([...(item.platforms ?? []), ...(prev?.platforms ?? [])]))
+        : [];
     const merged: MediaItem = {
       ...(prev ?? {}),
       ...item,
+      platforms: mergedPlatforms.length > 0 ? mergedPlatforms : item.platforms,
       posterUrl: item.posterUrl || prev?.posterUrl,
+      posterLicenseNote: item.posterLicenseNote || prev?.posterLicenseNote,
       kobisMeta: item.kobisMeta ?? prev?.kobisMeta,
+      tmdbMeta: item.tmdbMeta ?? prev?.tmdbMeta,
       groundingSources:
         item.groundingSources && item.groundingSources.length > 0
           ? item.groundingSources
           : prev?.groundingSources,
       verifiedAt: item.verifiedAt ?? today,
-      sourceSummary: item.sourceSummary ?? deriveSourceSummary(item),
+      sourceSummary: item.sourceSummary ?? deriveSourceSummary({ ...item, kobisMeta: item.kobisMeta ?? prev?.kobisMeta, tmdbMeta: item.tmdbMeta ?? prev?.tmdbMeta }),
     };
 
     const chunks = buildWorkChunks(merged);

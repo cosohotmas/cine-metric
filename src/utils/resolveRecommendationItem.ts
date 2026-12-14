@@ -78,6 +78,12 @@ export function resolveRecommendationMedia(
         : matched.evidenceRefs;
     const resolved: MediaItem = {
       ...matched,
+      posterUrl: matched.posterUrl || rec.posterUrl,
+      posterLicenseNote: matched.posterLicenseNote || rec.posterLicenseNote,
+      platforms:
+        rec.platforms && rec.platforms.length > 0
+          ? Array.from(new Set<PlatformName>([...matched.platforms, ...rec.platforms]))
+          : matched.platforms,
       sourceSummary: rec.sourceSummary || matched.sourceSummary,
       verifiedAt: rec.verifiedAt || matched.verifiedAt,
       ...(mergedRefs ? { evidenceRefs: mergedRefs } : {}),
@@ -87,7 +93,7 @@ export function resolveRecommendationMedia(
 
   const funScore = Math.max(70, Math.min(99, Number(rec.funScore) || Number(rec.matchPercent) || 88));
   const genre = mapGenre(rec.genre);
-  const platforms = mapPlatforms(rec.platform);
+  const platforms = rec.platforms && rec.platforms.length > 0 ? rec.platforms : mapPlatforms(rec.platform);
   const moodTag = (rec.moodTag || "짜릿한 긴장감") as Exclude<MoodOption, "전체">;
   const situationTag = (rec.situationTag || "주말 밤 정주행") as Exclude<SituationOption, "전체">;
 
@@ -100,6 +106,8 @@ export function resolveRecommendationMedia(
     platforms,
     genre,
     runtimeLabel: rec.type === "영화" ? "영화" : "시리즈",
+    posterUrl: rec.posterUrl,
+    posterLicenseNote: rec.posterLicenseNote,
     viewershipMetric: rec.viewershipMetric || `${rec.platform} 인기 추천작`,
     popularityIndex: Math.max(72, Math.min(99, Number(rec.matchPercent) || funScore)),
     ratingPercent: 18.5,
@@ -119,6 +127,7 @@ export function resolveRecommendationMedia(
     pros: rec.highlightPoint ? [rec.highlightPoint] : [rec.matchReason || "높은 시청 몰입도"],
     cons: ["실시간 웹 리뷰 검색 버튼을 누르면 상세 호불호와 최신 관람평을 불러옵니다."],
     sampleReviews: [],
+    groundingSources: rec.tmdbUrl ? [{ title: `TMDB (${rec.title})`, uri: rec.tmdbUrl }] : [],
     isUserSearched: true,
     sourceSummary: rec.sourceSummary,
     verifiedAt: rec.verifiedAt,
