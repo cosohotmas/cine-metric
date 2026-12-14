@@ -1,0 +1,337 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated viewer workspace profile storing CineMetric AI persona diagnosis summary without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Viewer display name from Google profile.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google profile avatar URL.",
+          "maxLength": 500
+        },
+        "personaTitle": {
+          "type": "string",
+          "description": "Latest AI diagnosed viewer persona title.",
+          "maxLength": 120
+        },
+        "personaSummary": {
+          "type": "string",
+          "description": "Latest AI diagnosed viewer persona summary.",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "WatchedEntry": {
+      "title": "WatchedEntry",
+      "description": "A Korean movie or OTT series checked off and rated by the authenticated viewer.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the viewer who logged this entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemId": {
+          "type": "string",
+          "description": "Catalog media identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Korean title of the watched movie or OTT series.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "genre": {
+          "type": "string",
+          "description": "Primary genre label.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "userRating": {
+          "type": "number",
+          "description": "Viewer star rating between 1.0 and 5.0."
+        },
+        "watchedAt": {
+          "type": "string",
+          "description": "ISO calendar date (YYYY-MM-DD) when logged.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["ownerId", "itemId", "title", "genre", "userRating", "watchedAt", "createdAt", "updatedAt"]
+    },
+    "RagWork": {
+      "title": "RagWork",
+      "description": "Persisted factual media record discovered via live web search or KOBIS sync for hybrid RAG retrieval.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user workspace storing this accumulated RAG item.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workId": {
+          "type": "string",
+          "description": "Sanitized work identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Korean title of the work.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "originalTitle": {
+          "type": "string",
+          "description": "Original or English title.",
+          "maxLength": 160
+        },
+        "type": {
+          "type": "string",
+          "description": "Media type label.",
+          "enum": ["영화", "OTT 시리즈"]
+        },
+        "year": {
+          "type": "integer",
+          "description": "Release year."
+        },
+        "platforms": {
+          "type": "array",
+          "description": "OTT or theatrical platforms (max 6)."
+        },
+        "genre": {
+          "type": "string",
+          "description": "Genre category label.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "viewershipMetric": {
+          "type": "string",
+          "description": "Box office or OTT performance summary.",
+          "maxLength": 200
+        },
+        "popularityIndex": {
+          "type": "number",
+          "description": "Popularity index 0-100."
+        },
+        "funScore": {
+          "type": "number",
+          "description": "Fun score 0-100."
+        },
+        "criticSummary": {
+          "type": "string",
+          "description": "Verified review summary.",
+          "maxLength": 800
+        },
+        "sourceSummary": {
+          "type": "string",
+          "description": "One-line provenance summary.",
+          "maxLength": 160
+        },
+        "sourceUrls": {
+          "type": "array",
+          "description": "Verified HTTPS source URLs (max 6)."
+        },
+        "pros": {
+          "type": "array",
+          "description": "Review pros list (max 6)."
+        },
+        "cons": {
+          "type": "array",
+          "description": "Review cons list (max 6)."
+        },
+        "verifiedAt": {
+          "type": "string",
+          "description": "ISO date YYYY-MM-DD when fact-checked.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "workId",
+        "title",
+        "type",
+        "year",
+        "platforms",
+        "genre",
+        "popularityIndex",
+        "funScore",
+        "verifiedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailySnapshot": {
+      "title": "DailySnapshot",
+      "description": "Actual dated KOBIS or OTT daily measurement snapshot for real time-series trend charts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "snapshotId": {
+          "type": "string",
+          "description": "Document ID combining workId and snapshotDate.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workId": {
+          "type": "string",
+          "description": "Sanitized media item ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Work title.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "snapshotDate": {
+          "type": "string",
+          "description": "KST snapshot date YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "rank": {
+          "type": "integer",
+          "description": "Box office or OTT rank."
+        },
+        "audiCnt": {
+          "type": "integer",
+          "description": "Daily audience count."
+        },
+        "totalAudiCnt": {
+          "type": "integer",
+          "description": "Cumulative audience count."
+        },
+        "popularityIndex": {
+          "type": "number",
+          "description": "Measured popularity index 0-100."
+        },
+        "funScore": {
+          "type": "number",
+          "description": "Measured fun score 0-100."
+        },
+        "rankDelta": {
+          "type": "integer",
+          "description": "Daily rank delta."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "description": "Origin source label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "snapshotId",
+        "workId",
+        "title",
+        "snapshotDate",
+        "rank",
+        "audiCnt",
+        "totalAudiCnt",
+        "popularityIndex",
+        "funScore",
+        "rankDelta",
+        "sourceLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Per-user workspace profile and saved AI taste persona summary."
+    },
+    "/users/{userId}/watched/{itemId}": {
+      "schema": { "$ref": "WatchedEntry" },
+      "description": "Personal checked-off watch journal entries owned strictly by userId."
+    },
+    "/users/{userId}/ragWorks/{workId}": {
+      "schema": { "$ref": "RagWork" },
+      "description": "User-accumulated web-searched and synced factual media records for hybrid RAG."
+    },
+    "/users/{userId}/dailySnapshots/{snapshotId}": {
+      "schema": { "$ref": "DailySnapshot" },
+      "description": "Dated daily measurement snapshots used to render real factual trend lines."
+    }
+  }
+}

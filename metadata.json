@@ -1,0 +1,6 @@
+{
+  "name": "CineMetric — 국내 영화·OTT 시청률 AI 큐레이터",
+  "description": "국내 영화 박스오피스 및 OTT 시청률 데이터를 바탕으로 기분·장르·상황별 AI 추천, 실시간 리뷰 검색 기반 재미 순위 비교, 시청 성향 그래프 분석을 제공하는 미디어 인텔리전스 앱",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
