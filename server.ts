@@ -8,6 +8,12 @@ import { fileURLToPath } from "node:url";
 import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentParameters, type GenerateContentResponse } from "@google/genai";
 import { ragEngine, normalizeWorkKey, type RagCandidateWork } from "./server/ragEngine";
 import { streamParseKmdbJson } from "./server/kmdbStreamParser";
+import {
+  getExportableNsmcTaggedRecords,
+  getNsmcProgressSummary,
+  loadNsmcDatasetAndValidate,
+  tagNsmcBatches,
+} from "./server/nsmcTagger";
 import type { GenreOption, MediaItem, PlatformName, RagEvidenceRef } from "./src/types/media";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1273,6 +1279,7 @@ async function syncTmdbLiveCatalog(force = false) {
 
 export async function createApp(): Promise<express.Express> {
   ragEngine.ensureInitialized();
+  loadNsmcDatasetAndValidate();
   const app = express();
   app.use(express.json({ limit: "2mb" }));
 
@@ -1334,11 +1341,50 @@ export async function createApp(): Promise<express.Express> {
   });
 
   app.get("/api/rag/stats", (_req, res) => {
+    const nsmc = getNsmcProgressSummary();
     res.json({
       ...ragEngine.getCorpusStats(),
       tmdbConfigured: Boolean(getTmdbAuth()),
       kobisConfigured: Boolean(process.env.KOBIS_API_KEY?.trim()),
+      nsmcTotal: nsmc.validation.totalCount,
+      nsmcTagged: nsmc.taggedCount,
+      nsmcWithAxes: nsmc.withAxesCount,
+      nsmcAxisCounts: nsmc.axisCounts,
     });
+  });
+
+  // NSMC 4,000-review dataset validation & 6-axis Gemini tagging endpoints
+  app.get("/api/nsmc/stats", (_req, res) => {
+    res.json(getNsmcProgressSummary());
+  });
+
+  app.post("/api/nsmc/tag-batch", async (req, res) => {
+    try {
+      const rawBatchSize = Number(req.body?.batchSize ?? 25);
+      const rawMaxBatches = Number(req.body?.maxBatches ?? 1);
+      const batchSize = Number.isFinite(rawBatchSize)
+        ? Math.min(30, Math.max(10, Math.round(rawBatchSize)))
+        : 25;
+      const maxBatches = Number.isFinite(rawMaxBatches)
+        ? Math.min(10, Math.max(1, Math.round(rawMaxBatches)))
+        : 1;
+
+      const result = await tagNsmcBatches({ batchSize, maxBatches });
+      res.json(result);
+    } catch (err) {
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.get("/api/nsmc/download", (_req, res) => {
+    const records = getExportableNsmcTaggedRecords();
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="nsmc_tagged_6axes.json"'
+    );
+    res.send(JSON.stringify(records, null, 2));
   });
 
   app.get("/api/tmdb/search", async (req, res) => {

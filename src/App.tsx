@@ -71,6 +71,11 @@ import { VirtualCuratorStage, type QaTurn } from "./components/VirtualCuratorSta
 import { FuturisticChartBoard } from "./components/FuturisticChartBoard";
 import { MobileShell } from "./components/MobileShell";
 import { KmdbDriveSyncCard } from "./components/KmdbDriveSyncCard";
+import {
+  KnowledgeGraphRagMap,
+  type RagStatsSummary,
+} from "./components/KnowledgeGraphRagMap";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { resolveRecommendationMedia } from "./utils/resolveRecommendationItem";
 
 const STORAGE_KEYS = {
@@ -190,7 +195,11 @@ function loadFromStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw) as T;
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(fallback) && !Array.isArray(parsed)) {
+      return fallback;
+    }
+    return parsed as T;
   } catch {
     return fallback;
   }
@@ -560,6 +569,7 @@ export default function App() {
   // Live KOBIS & TMDB state (automatically synced daily)
   const [kobisItems, setKobisItems] = useState<MediaItem[]>([]);
   const [liveCatalogItems, setLiveCatalogItems] = useState<MediaItem[]>([]);
+  const [ragStats, setRagStats] = useState<RagStatsSummary | null>(null);
   const [kobisDate, setKobisDate] = useState<string | null>(null);
   const [kobisKstDate, setKobisKstDate] = useState<string | null>(null);
   const [kobisLastFetchedAt, setKobisLastFetchedAt] = useState<number>(0);
@@ -800,23 +810,39 @@ export default function App() {
     );
   }, [authUser, authReady, cloudSyncing, dailySnapshots]);
 
-  const fetchLiveCatalog = useCallback(async (force = false) => {
+  const fetchRagStats = useCallback(async () => {
     try {
-      const res = await fetch(`/api/catalog/live${force ? "?force=1" : ""}`);
-      const { data } = await safeParseJsonResponse<{
-        items?: MediaItem[];
-        kobisTargetDate?: string | null;
-      }>(res);
-      if (res.ok && data && Array.isArray(data.items) && data.items.length > 0) {
-        setLiveCatalogItems(data.items);
-        if (typeof data.kobisTargetDate === "string" && data.kobisTargetDate) {
-          setKobisDate((prev) => prev ?? data.kobisTargetDate ?? null);
-        }
+      const res = await fetch("/api/rag/stats");
+      const { data } = await safeParseJsonResponse<RagStatsSummary>(res);
+      if (res.ok && data && typeof data.totalWorks === "number") {
+        setRagStats(data);
       }
     } catch {
-      // Keep local/KOBIS catalog available if network is offline
+      // Non-fatal if stats endpoint is temporarily offline
     }
   }, []);
+
+  const fetchLiveCatalog = useCallback(
+    async (force = false) => {
+      try {
+        const res = await fetch(`/api/catalog/live${force ? "?force=1" : ""}`);
+        const { data } = await safeParseJsonResponse<{
+          items?: MediaItem[];
+          kobisTargetDate?: string | null;
+        }>(res);
+        if (res.ok && data && Array.isArray(data.items) && data.items.length > 0) {
+          setLiveCatalogItems(data.items);
+          if (typeof data.kobisTargetDate === "string" && data.kobisTargetDate) {
+            setKobisDate((prev) => prev ?? data.kobisTargetDate ?? null);
+          }
+        }
+        void fetchRagStats();
+      } catch {
+        // Keep local/KOBIS catalog available if network is offline
+      }
+    },
+    [fetchRagStats]
+  );
 
   const fetchKobisDaily = useCallback(
     async (force = false) => {
@@ -912,7 +938,30 @@ export default function App() {
         map.set(key, item);
       }
     }
-    for (const item of searchedItems) {
+    for (const rawItem of searchedItems) {
+      if (!rawItem || typeof rawItem.title !== "string" || !rawItem.title.trim()) continue;
+      const item: MediaItem = {
+        ...rawItem,
+        platforms:
+          Array.isArray(rawItem.platforms) && rawItem.platforms.length > 0
+            ? rawItem.platforms
+            : ["Netflix"],
+        moods: Array.isArray(rawItem.moods) ? rawItem.moods : ["짜릿한 긴장감"],
+        situations: Array.isArray(rawItem.situations)
+          ? rawItem.situations
+          : ["주말 밤 정주행"],
+        pros: Array.isArray(rawItem.pros) ? rawItem.pros : [],
+        cons: Array.isArray(rawItem.cons) ? rawItem.cons : [],
+        sampleReviews: Array.isArray(rawItem.sampleReviews) ? rawItem.sampleReviews : [],
+        axes: rawItem.axes ?? {
+          immersion: 82,
+          tension: 76,
+          humor: 60,
+          emotion: 75,
+          rewatch: 78,
+          pacing: 80,
+        },
+      };
       const key = item.title.replace(/\s+/g, "");
       const existing = map.get(key);
       map.set(
@@ -921,6 +970,12 @@ export default function App() {
           ? {
               ...existing,
               ...item,
+              platforms:
+                item.platforms.length > 0 ? item.platforms : existing.platforms,
+              sampleReviews:
+                item.sampleReviews.length > 0
+                  ? item.sampleReviews
+                  : existing.sampleReviews,
               kobisMeta: existing.kobisMeta,
               tmdbMeta: item.tmdbMeta ?? existing.tmdbMeta,
             }
@@ -1761,13 +1816,13 @@ export default function App() {
   const activeHeroScene = HERO_SCENES[activeSceneIdx];
   const heroEmbedSrc = `https://www.youtube-nocookie.com/embed/${activeHeroScene.youtubeId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${activeHeroScene.youtubeId}&start=${activeHeroScene.startSec}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1`;
 
-  // All 6 Interactive Sections mounted on the Seamless 360° Virtual LED Volume Studio
+  // All 7 Interactive Sections mounted on the Seamless 360° Virtual LED Volume Studio
   const studioWalls: StudioWallDef[] = [
     {
       id: "hero",
       shortLabel: "히어로",
       title: "오늘의 기분과 여운으로 만나는 인생작",
-      subtitle: "국내 영화 · OTT 감성 큐레이션",
+      subtitle: "국내 영화 · OTT 지식 그래프 RAG 큐레이션",
       fullBleed: true,
       render: () => (
         <div className="relative h-full w-full overflow-hidden flex items-center bg-[#120D11]">
@@ -1850,7 +1905,7 @@ export default function App() {
           <div className="relative z-10 w-full px-10 py-10 grid grid-cols-12 gap-8 items-center">
             <div className="col-span-7">
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#F5A88C]">
-                <span>국내 영화 · OTT 감성 큐레이션</span>
+                <span>국내 영화 · OTT 지식 그래프 RAG 큐레이션</span>
                 {kobisDate && (
                   <>
                     <span aria-hidden="true" className="text-white/30">·</span>
@@ -1866,7 +1921,7 @@ export default function App() {
               </h3>
 
               <p className="mt-4 max-w-md text-sm sm:text-base text-[#DFD2CC] leading-relaxed">
-                공식 영화·시리즈 명장면과 실시간 박스오피스·OTT 데이터를 360° 버추얼 LED 스튜디오에서 넘기며 지금 가장 끌리는 작품을 찾아보세요.
+                KOBIS·TMDB·KMDb 지식 그래프 RAG와 실시간 박스오피스·OTT 데이터를 360° 버추얼 LED 스튜디오에서 넘기며 검증된 작품을 찾아보세요.
               </p>
 
               <div className="mt-7 flex flex-wrap items-center gap-4">
@@ -1881,6 +1936,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveWallIdx(2)}
+                  className="rounded-full border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-5 py-2.5 text-sm font-medium text-[#BAE6FD] hover:border-[#38BDF8]/75 hover:bg-[#38BDF8]/20 hover:-translate-y-0.5 transition-all"
+                >
+                  지식 그래프 RAG 연결 지도
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveWallIdx(3)}
                   className="rounded-full border border-white/20 bg-white/[0.08] px-5 py-2.5 text-sm font-medium text-[#FAF3EE] hover:border-[#F09472]/60 hover:bg-white/[0.14] hover:-translate-y-0.5 transition-all"
                 >
                   박스오피스 · OTT 차트
@@ -1996,6 +2058,31 @@ export default function App() {
           onSelectItem={setSelectedItem}
           moodSwatches={MOOD_SWATCHES}
         />
+      ),
+    },
+    {
+      id: "knowledge-graph",
+      shortLabel: "지식 그래프 RAG",
+      title: "지식 그래프 RAG 실시간 연결 지도",
+      subtitle: "취향 의도 → KOBIS·TMDB·KMDb API 출처 원문 → 검증 작품 → OTT·성향 비교 전환",
+      render: () => (
+        <div className="h-full overflow-y-auto pr-1">
+          <KnowledgeGraphRagMap
+            theme="studio"
+            catalog={catalog}
+            ragStats={ragStats}
+            latestMessage={latestMessage}
+            searchedReviewItem={searchedReviewItem}
+            comparedIds={comparedIds}
+            watchedCount={watchedDetails.length}
+            onSelectItem={setSelectedItem}
+            onFilterByPlatform={(p) => {
+              setGridPlatform(p);
+              setActiveWallIdx(3);
+            }}
+            onNavigateCompare={() => setActiveWallIdx(4)}
+          />
+        </div>
       ),
     },
     {
@@ -2189,7 +2276,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setActiveWallIdx(2)}
+                onClick={() => setActiveWallIdx(3)}
                 className="w-full rounded-full border border-white/15 bg-white/[0.06] py-2.5 text-center font-medium text-[#DFD2CC] hover:border-[#F09472]/50 hover:text-[#FAF3EE] transition-colors"
               >
                 전체 차트에서 작품 찾기 →
@@ -2723,7 +2810,11 @@ export default function App() {
       }`}
     >
       {viewMode === "mobile" ? (
-        <MobileShell
+        <ErrorBoundary
+          theme="studio"
+          fallbackTitle="모바일 뷰를 표시하는 중 문제가 발생했습니다."
+        >
+          <MobileShell
           authUser={
             authUser
               ? {
@@ -2746,6 +2837,7 @@ export default function App() {
           activeSceneIdx={activeSceneIdx}
           onNextHeroScene={() => setActiveSceneIdx((prev) => (prev + 1) % HERO_SCENES.length)}
           catalog={catalog}
+          ragStats={ragStats}
           unwatchedCatalog={unwatchedCatalog}
           filteredCatalog={filteredCatalog}
           sourceFilter={sourceFilter}
@@ -2816,6 +2908,7 @@ export default function App() {
             setViewMode(mode);
           }}
         />
+        </ErrorBoundary>
       ) : (
         <>
           {/* Unified Studio Header vs Warm Editorial Scroll Header */}
@@ -2844,10 +2937,11 @@ export default function App() {
               >
                 {[
                   { idx: 1, id: "curator", label: "AI 추천·리뷰" },
-                  { idx: 2, id: "ranking", label: "박스오피스·OTT" },
-                  { idx: 3, id: "compare", label: "재미 순위" },
-                  { idx: 4, id: "compare", label: "화제성 vs 재미" },
-                  { idx: 5, id: "taste", label: "시청 기록장" },
+                  { idx: 2, id: "knowledge-graph", label: "지식 그래프 RAG" },
+                  { idx: 3, id: "ranking", label: "박스오피스·OTT" },
+                  { idx: 4, id: "compare", label: "재미 순위" },
+                  { idx: 5, id: "compare", label: "화제성 vs 재미" },
+                  { idx: 6, id: "taste", label: "시청 기록장" },
                 ].map((nav) => {
                   const isActive = isStudioMode && activeWallIdx === nav.idx;
                   return (
@@ -3064,7 +3158,7 @@ export default function App() {
                 {/* Left: Clean Poetic Typography & Primary CTAs */}
                 <div className="lg:col-span-7">
                   <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#A13D54]">
-                    <span>국내 영화 · OTT 감성 큐레이션</span>
+                    <span>국내 영화 · OTT 지식 그래프 RAG 큐레이션</span>
                     {kobisDate && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -3080,7 +3174,7 @@ export default function App() {
                   </h1>
 
                   <p className="mt-4 max-w-md text-sm sm:text-base text-[#463733] leading-relaxed">
-                    국내 박스오피스와 OTT 시청률, 실관람 리뷰를 바탕으로 지금 마음에 가장 잘 닿는 영화와 시리즈를 찾아드립니다.
+                    KOBIS·TMDB·KMDb 지식 그래프 RAG와 실시간 박스오피스·OTT 시청률, 웹 검증 리뷰를 연결해 지금 마음에 가장 잘 닿는 작품을 찾아드립니다.
                   </p>
 
                   <div className="mt-7 flex flex-wrap items-center gap-5">
@@ -3095,6 +3189,13 @@ export default function App() {
                       <span>AI 맞춤 추천 받기</span>
                       <ArrowRight className="h-4 w-4" />
                     </button>
+
+                    <a
+                      href="#knowledge-graph"
+                      className="text-sm font-semibold text-[#0284C7] underline decoration-[#7DD3FC] underline-offset-4 hover:text-[#0369A1] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      지식 그래프 RAG 연결 지도
+                    </a>
 
                     <a
                       href="#ranking"
@@ -3572,6 +3673,27 @@ export default function App() {
                 </div>
               )}
             </div>
+          </section>
+
+          {/* SECTION 1.5: Interactive 4-Stage Knowledge Graph RAG Live Map */}
+          <section id="knowledge-graph" className="scroll-mt-20">
+            <KnowledgeGraphRagMap
+              theme="paper"
+              catalog={catalog}
+              ragStats={ragStats}
+              latestMessage={latestMessage}
+              searchedReviewItem={searchedReviewItem}
+              comparedIds={comparedIds}
+              watchedCount={watchedDetails.length}
+              onSelectItem={setSelectedItem}
+              onFilterByPlatform={(p) => {
+                setGridPlatform(p);
+                document.getElementById("ranking")?.scrollIntoView({ behavior: "smooth" });
+              }}
+              onNavigateCompare={() => {
+                document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" });
+              }}
+            />
           </section>
 
           {/* SECTION 2: Unified KOBIS Box Office + Korean OTT Futuristic Cinema Chart */}

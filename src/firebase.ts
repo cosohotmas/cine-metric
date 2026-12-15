@@ -26,8 +26,7 @@ import firebaseConfig from "../firebase-applet-config.json";
 import type { DailySnapshotPoint, MediaItem, WatchedEntry } from "./types/media";
 
 const app = initializeApp(firebaseConfig);
-const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
 export const DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.readonly"] as const;

@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Cloud,
   Film,
+  GitBranch,
   Loader2,
   LogIn,
   LogOut,
@@ -51,6 +52,10 @@ import { FunRankingBars, FunVsPopularityScatter, TasteRadarChart } from "./Chart
 import type { QaTurn } from "./VirtualCuratorStage";
 import { useSerinVoice } from "../hooks/useSerinVoice";
 import { KmdbDriveSyncCard } from "./KmdbDriveSyncCard";
+import {
+  KnowledgeGraphRagMap,
+  type RagStatsSummary,
+} from "./KnowledgeGraphRagMap";
 import { resolveRecommendationMedia } from "../utils/resolveRecommendationItem";
 import curatorNaturalYouthfulSrc from "../assets/images/curator_natural_youthful_1796988913004.jpg";
 
@@ -85,6 +90,7 @@ interface MobileShellProps {
   onNextHeroScene: () => void;
 
   catalog: MediaItem[];
+  ragStats?: RagStatsSummary | null;
   unwatchedCatalog: MediaItem[];
   filteredCatalog: MediaItem[];
   sourceFilter: ChartSourceFilter;
@@ -187,6 +193,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   activeSceneIdx,
   onNextHeroScene,
   catalog,
+  ragStats,
   unwatchedCatalog,
   filteredCatalog,
   sourceFilter,
@@ -252,7 +259,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   const [activeTab, setActiveTab] = useState<MobileTab>("curator");
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [showFilters, setShowFilters] = useState(false);
-  const [analyticsSubTab, setAnalyticsSubTab] = useState<"bars" | "scatter">("bars");
+  const [analyticsSubTab, setAnalyticsSubTab] = useState<"bars" | "scatter" | "graph">("bars");
   const [journalSubTab, setJournalSubTab] = useState<"radar" | "checklist" | "log">("checklist");
 
   // Search-based watch adder state (no mock flat dropdown dump)
@@ -489,10 +496,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                   <span className="text-white/30">·</span>
                   <span className="text-[#FAF3EE]">
                     {avatarState === "thinking"
-                      ? "분석 중"
+                      ? "RAG 추론 중"
                       : avatarState === "speaking"
                       ? "음성 안내 중"
-                      : "3D 홀로그램 큐레이터"}
+                      : "지식 그래프 RAG 큐레이터"}
                   </span>
                 </div>
 
@@ -603,6 +610,18 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("analytics");
+                        setAnalyticsSubTab("graph");
+                      }}
+                      className="holo-chip inline-flex items-center gap-1 rounded-full border border-[#38BDF8]/40 px-2.5 py-1 text-[11px] text-[#7DD3FC]"
+                    >
+                      <GitBranch className="h-3 w-3 text-[#38BDF8]" />
+                      <span>RAG 지도</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => setShowFilters((v) => !v)}
@@ -1111,10 +1130,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
           </div>
         )}
 
-        {/* TAB 3: MOBILE FUN RANKING & SCATTER ANALYTICS */}
+        {/* TAB 3: MOBILE FUN RANKING, SCATTER & KNOWLEDGE GRAPH RAG */}
         {activeTab === "analytics" && (
           <div className="space-y-4 holo-stage">
-            <div className="holo-panel grid grid-cols-2 gap-1.5 rounded-2xl p-1 text-xs">
+            <div className="holo-panel grid grid-cols-3 gap-1.5 rounded-2xl p-1 text-[11px]">
               <button
                 type="button"
                 onClick={() => setAnalyticsSubTab("bars")}
@@ -1124,7 +1143,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                     : "text-[#B8CBE0]"
                 }`}
               >
-                시계열 재미 순위
+                재미 순위
               </button>
               <button
                 type="button"
@@ -1135,11 +1154,38 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                     : "text-[#B8CBE0]"
                 }`}
               >
-                화제성 vs 재미 분포
+                화제성 vs 재미
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnalyticsSubTab("graph")}
+                className={`rounded-xl py-2 font-medium transition-colors ${
+                  analyticsSubTab === "graph"
+                    ? "bg-gradient-to-r from-[#38BDF8] to-[#818CF8] text-[#050811] font-bold"
+                    : "text-[#B8CBE0]"
+                }`}
+              >
+                지식 그래프 RAG
               </button>
             </div>
 
-            {analyticsSubTab === "bars" ? (
+            {analyticsSubTab === "graph" ? (
+              <KnowledgeGraphRagMap
+                theme="studio"
+                catalog={catalog}
+                ragStats={ragStats}
+                latestMessage={null}
+                searchedReviewItem={searchedReviewItem}
+                comparedIds={comparedIds}
+                watchedCount={watchedDetails.length}
+                onSelectItem={onSelectItem}
+                onFilterByPlatform={(p) => {
+                  onGridPlatformChange(p);
+                  setActiveTab("charts");
+                }}
+                onNavigateCompare={() => setAnalyticsSubTab("bars")}
+              />
+            ) : analyticsSubTab === "bars" ? (
               <div className="holo-panel rounded-2xl p-3.5 space-y-3">
                 <span aria-hidden="true" className="holo-corner-tl" />
                 <span aria-hidden="true" className="holo-corner-tr" />
