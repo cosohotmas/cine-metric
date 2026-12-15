@@ -909,7 +909,21 @@ export default function App() {
     }
 
     for (const item of kobisItems) {
-      map.set(item.title.replace(/\s+/g, ""), item);
+      const key = item.title.replace(/\s+/g, "");
+      const liveEnriched = liveByKey.get(key);
+      map.set(
+        key,
+        liveEnriched
+          ? {
+              ...item,
+              evidenceRefs: item.evidenceRefs ?? liveEnriched.evidenceRefs,
+              groundingSources:
+                item.groundingSources && item.groundingSources.length > 0
+                  ? item.groundingSources
+                  : liveEnriched.groundingSources,
+            }
+          : item
+      );
     }
     for (const item of [...KOREAN_CATALOG, ...KOREAN_ARCHIVE_20Y]) {
       const key = item.title.replace(/\s+/g, "");
@@ -1057,6 +1071,11 @@ export default function App() {
       }))
       .sort((a, b) => b.count - a.count);
   }, [watchedDetails]);
+
+  const watchedIds = useMemo(
+    () => Array.from(new Set(watchedDetails.flatMap((d) => [d.item.id, d.entry.itemId]))),
+    [watchedDetails]
+  );
 
   const filteredCatalog = useMemo(() => {
     const q = gridSearch.trim().toLowerCase();
@@ -2075,6 +2094,7 @@ export default function App() {
             searchedReviewItem={searchedReviewItem}
             comparedIds={comparedIds}
             watchedCount={watchedDetails.length}
+            watchedIds={watchedIds}
             onSelectItem={setSelectedItem}
             onFilterByPlatform={(p) => {
               setGridPlatform(p);
@@ -3685,6 +3705,7 @@ export default function App() {
               searchedReviewItem={searchedReviewItem}
               comparedIds={comparedIds}
               watchedCount={watchedDetails.length}
+              watchedIds={watchedIds}
               onSelectItem={setSelectedItem}
               onFilterByPlatform={(p) => {
                 setGridPlatform(p);

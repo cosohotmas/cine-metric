@@ -398,6 +398,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         ).toFixed(2)
       : "0.0";
   const topGenre = genreStats[0];
+  const watchedIds = useMemo(
+    () => Array.from(new Set(watchedDetails.flatMap((d) => [d.item.id, d.entry.itemId]))),
+    [watchedDetails]
+  );
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden bg-[#070912] text-[#FAF3EE] flex flex-col">
@@ -1178,6 +1182,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 searchedReviewItem={searchedReviewItem}
                 comparedIds={comparedIds}
                 watchedCount={watchedDetails.length}
+                watchedIds={watchedIds}
                 onSelectItem={onSelectItem}
                 onFilterByPlatform={(p) => {
                   onGridPlatformChange(p);

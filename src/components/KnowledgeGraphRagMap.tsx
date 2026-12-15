@@ -87,6 +87,7 @@ interface KnowledgeGraphRagMapProps {
   searchedReviewItem?: MediaItem | null;
   comparedIds: string[];
   watchedCount: number;
+  watchedIds?: string[];
   onSelectItem: (item: MediaItem) => void;
   onFilterByPlatform?: (platform: PlatformName) => void;
   onNavigateCompare?: () => void;
@@ -139,11 +140,13 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
   searchedReviewItem,
   comparedIds,
   watchedCount,
+  watchedIds,
   onSelectItem,
   onFilterByPlatform,
   onNavigateCompare,
 }) => {
   const catalog = Array.isArray(rawCatalog) ? rawCatalog : [];
+  const watchedIdSet = useMemo(() => new Set(watchedIds ?? []), [watchedIds]);
   const isStudio = theme === "studio";
   const [onlyActiveEdges, setOnlyActiveEdges] = useState(false);
   const [expandedWorks, setExpandedWorks] = useState(false);
@@ -353,8 +356,13 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
     const kmdbTotal = ragStats?.kmdbWorks ?? 0;
     const archive20YCount = catalog.filter((c) => c.year <= 2022).length;
     const totalChunks = ragStats?.totalChunks ?? catalog.length * 3;
+    const embeddedChunks = ragStats?.embeddedChunks ?? 0;
     const nsmcTotal = nsmcProgress?.validation?.totalCount ?? ragStats?.nsmcTotal ?? 0;
     const nsmcTagged = nsmcProgress?.taggedCount ?? ragStats?.nsmcTagged ?? 0;
+    const hasNsmcMatch = (item: MediaItem) =>
+      (item.sampleReviews ?? []).some((r) => /nsmc/i.test(r.source ?? "")) ||
+      Boolean(item.evidenceRefs?.some((e) => /nsmc/i.test(e.sourceName ?? "")));
+    const nsmcLinkedCount = catalog.filter(hasNsmcMatch).length;
     return [
       {
         id: "src-kobis",
@@ -385,9 +393,11 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
               id: "src-nsmc",
               label: "NSMC 6축 리뷰 코퍼스",
               metric: `${nsmcTagged.toLocaleString()}/${nsmcTotal.toLocaleString()}건`,
-              desc: "긍·부정 균형 실관람평 6축 근거 태깅",
-              match: (item: MediaItem) =>
-                (item.sampleReviews ?? []).length > 0 || (item.funScore ?? 0) >= 75,
+              desc:
+                nsmcLinkedCount > 0
+                  ? `긍·부정 균형 실관람평 6축 근거 태깅 (작품 연결 ${nsmcLinkedCount}편)`
+                  : "작품별 연결 불가(코퍼스 전체 6축 기준 데이터)",
+              match: hasNsmcMatch,
             },
           ]
         : []),
@@ -407,8 +417,11 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
         id: "src-rag",
         label: "Gemini 하이브리드 RAG",
         metric: `청크 ${totalChunks.toLocaleString()}개`,
-        desc: "시맨틱 벡터 + 한국어 바이그램 역색인",
-        match: () => true,
+        desc:
+          embeddedChunks > 0
+            ? `시맨틱 벡터(${embeddedChunks.toLocaleString()}개) + 한국어 바이그램 역색인`
+            : "한국어 바이그램 역색인 · 벡터 임베딩 0건",
+        match: (item) => (item.evidenceRefs?.length ?? 0) > 0,
       },
     ];
   }, [
@@ -527,11 +540,14 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
         id: "act-radar",
         label: "6축 성향 · AI 페르소나",
         metric: `기록 ${watchedCount}편`,
-        desc: "시청 기록장 기반 취향 벡터 갱신",
-        match: (item) => (item.funScore ?? 0) >= 84,
+        desc:
+          watchedCount > 0
+            ? "시청 기록장 기반 취향 벡터 갱신"
+            : "시청 기록이 있는 작품에만 연결됨",
+        match: (item) => watchedIdSet.has(item.id),
       },
     ];
-  }, [catalog, comparedIds, watchedCount]);
+  }, [catalog, comparedIds, watchedCount, watchedIdSet]);
 
   const effectiveAnchor = hoveredNode ?? selectedNode ?? {
     col: 1 as const,
@@ -543,6 +559,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
     const edges12 = new Map<string, Set<string>>();
     const edges23 = new Map<string, Set<string>>();
     const edges34 = new Map<string, Set<string>>();
+    const ungroundedWorkIds = new Set<string>();
 
     for (const iNode of intentNodes) {
       edges12.set(iNode.id, new Set<string>());
@@ -559,21 +576,18 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
       const matchingSources = sourceNodes.filter((s) => s.match(wNode));
       const matchingActions = actionNodes.filter((a) => a.match(wNode));
 
-      // Ensure at least one intent & source connection per visible work node
       const fallbackIntent = intentNodes[intentNodes.length - 1];
-      const fallbackSource = sourceNodes[sourceNodes.length - 1];
       const finalIntents =
         matchingIntents.length > 0
           ? matchingIntents
           : fallbackIntent
           ? [fallbackIntent]
           : [];
-      const finalSources =
-        matchingSources.length > 0
-          ? matchingSources
-          : fallbackSource
-          ? [fallbackSource]
-          : [];
+      const finalSources = matchingSources;
+
+      if (finalSources.length === 0) {
+        ungroundedWorkIds.add(wNode.id);
+      }
 
       for (const iNode of finalIntents) {
         for (const sNode of finalSources) {
@@ -588,7 +602,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
       }
     }
 
-    return { edges12, edges23, edges34 };
+    return { edges12, edges23, edges34, ungroundedWorkIds };
   }, [actionNodes, intentNodes, sourceNodes, workNodes]);
 
   // Compute highlighted nodes & edges from effectiveAnchor
@@ -1133,7 +1147,11 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
               {workNodes.map((work) => {
                 const isPrimary =
                   effectiveAnchor.col === 3 && effectiveAnchor.id === work.id;
-                const badgeMetric = work.kobisMeta
+                const isUngrounded = graphAdjacency.ungroundedWorkIds.has(work.id);
+                const isRankEstimated = Boolean(work.kobisMeta) && !work.isUserSearched;
+                const badgeMetric = isUngrounded
+                  ? "근거 없음"
+                  : work.kobisMeta
                   ? `KOBIS ${work.kobisMeta.rank}위`
                   : work.tmdbMeta && work.tmdbMeta.voteAverage > 0
                   ? `★${work.tmdbMeta.voteAverage}`
@@ -1152,11 +1170,13 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
                         setSelectedNode({ col: 3, id: work.id });
                       }
                     }}
-                    className={`w-full rounded-xl border px-3 py-2 text-left transition-all ${getNodeClasses(
-                      3,
-                      work.id,
-                      isPrimary
-                    )}`}
+                    className={`w-full rounded-xl border px-3 py-2 text-left transition-all ${
+                      isUngrounded
+                        ? isStudio
+                          ? "border-dashed border-white/10 bg-white/[0.02] text-[#7D6E68] opacity-40 hover:opacity-65"
+                          : "border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#94A3B8] opacity-45 hover:opacity-75"
+                        : getNodeClasses(3, work.id, isPrimary)
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold truncate">{work.title}</span>
@@ -1165,7 +1185,15 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
                       </span>
                     </div>
                     <p className="mt-0.5 text-[10.5px] truncate opacity-80">
-                      {work.year} · {work.genre} · {(work.platforms ?? []).slice(0, 2).join("/")}
+                      {isUngrounded
+                        ? `${work.year} · 연결된 근거 출처 없음`
+                        : isRankEstimated
+                        ? `${work.year} · 재미 ${work.funScore} 추정(순위 기반) · ${(work.platforms ?? [])
+                            .slice(0, 2)
+                            .join("/")}`
+                        : `${work.year} · ${work.genre} · ${(work.platforms ?? [])
+                            .slice(0, 2)
+                            .join("/")}`}
                     </p>
                   </button>
                 );
@@ -1242,10 +1270,21 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
             />
             <span className="font-semibold">추론 경로:</span>
             <span className="truncate">
-              {activeSourceLabels.slice(0, 3).join(" · ") || "RAG 코퍼스"}
+              {activeSourceLabels.slice(0, 3).join(" · ") || "근거 없음"}
             </span>
             <ArrowRight className="h-3 w-3 shrink-0 opacity-60" />
             <span className="font-bold">「{focusedWork.title}」</span>
+            {focusedWork.kobisMeta && !focusedWork.isUserSearched && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono-tabular text-[10px] ${
+                  isStudio
+                    ? "bg-white/[0.08] text-[#DFD2CC]"
+                    : "bg-[#E2E8F0] text-[#334155]"
+                }`}
+              >
+                재미 {focusedWork.funScore} 추정(순위 기반)
+              </span>
+            )}
             <ArrowRight className="h-3 w-3 shrink-0 opacity-60" />
             <span className={isStudio ? "text-[#34D399]" : "text-[#059669]"}>
               {activeActionLabels.slice(0, 2).join(" · ") ||
