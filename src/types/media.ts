@@ -57,7 +57,7 @@ export interface GroundingSource {
 
 export interface RagEvidenceRef {
   sourceName: string;
-  chunkType: "overview" | "kobis_stat" | "review_quote" | "pros_cons" | "web_grounding" | "kmdb_archive" | "tmdb_meta";
+  chunkType: "overview" | "kobis_stat" | "review_quote" | "pros_cons" | "web_grounding" | "kmdb_archive" | "tmdb_meta" | "netflix_top10";
   snippet: string;
   capturedAt: string;
   sourceUrl?: string;
@@ -124,6 +124,13 @@ export interface MediaItem {
     popularity: number;
     releaseDate?: string;
     tmdbUrl: string;
+  };
+  netflixTop10Meta?: {
+    category: "영화" | "OTT 시리즈";
+    rank: number;
+    weeksInTop10: number;
+    sourceUrl: string;
+    fetchedAt: string;
   };
 }
 

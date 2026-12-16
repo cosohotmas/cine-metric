@@ -916,6 +916,9 @@ export default function App() {
         liveEnriched
           ? {
               ...item,
+              tmdbMeta: item.tmdbMeta ?? liveEnriched.tmdbMeta,
+              netflixTop10Meta: item.netflixTop10Meta ?? liveEnriched.netflixTop10Meta,
+              sourceSummary: item.sourceSummary ?? liveEnriched.sourceSummary,
               evidenceRefs: item.evidenceRefs ?? liveEnriched.evidenceRefs,
               groundingSources:
                 item.groundingSources && item.groundingSources.length > 0
@@ -936,6 +939,19 @@ export default function App() {
           posterLicenseNote: item.posterLicenseNote || liveEnriched.posterLicenseNote,
           platforms: Array.from(new Set<PlatformName>([...item.platforms, ...liveEnriched.platforms])),
           tmdbMeta: liveEnriched.tmdbMeta ?? item.tmdbMeta,
+          netflixTop10Meta: liveEnriched.netflixTop10Meta ?? item.netflixTop10Meta,
+          viewershipMetric: liveEnriched.netflixTop10Meta
+            ? liveEnriched.viewershipMetric
+            : item.viewershipMetric,
+          popularityIndex: liveEnriched.netflixTop10Meta
+            ? Math.max(item.popularityIndex, liveEnriched.popularityIndex)
+            : item.popularityIndex,
+          verifiedAt: liveEnriched.netflixTop10Meta
+            ? liveEnriched.verifiedAt
+            : item.verifiedAt,
+          sourceSummary: liveEnriched.netflixTop10Meta
+            ? liveEnriched.sourceSummary
+            : item.sourceSummary,
           groundingSources:
             liveEnriched.groundingSources && liveEnriched.groundingSources.length > 0
               ? liveEnriched.groundingSources
@@ -1892,7 +1908,7 @@ export default function App() {
           </div>
 
           {/* Edge-to-Edge Digital Screen HUD Top Strip */}
-          <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between px-9 pt-6 text-xs">
+          <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between px-16 pt-6 text-xs">
             <div className="inline-flex items-center gap-2.5 rounded-full bg-[#1C1419]/85 border border-white/15 px-3.5 py-1.5 text-[#DFD2CC]">
               <span className="font-mono-tabular font-bold text-[#F09472]">
                 {activeHeroScene.workTitle}
@@ -1921,7 +1937,7 @@ export default function App() {
           </div>
 
           {/* Main Foreground Typography & Kinetic Floating Quote Note */}
-          <div className="relative z-10 w-full px-10 py-10 grid grid-cols-12 gap-8 items-center">
+          <div className="relative z-10 w-full px-16 py-10 grid grid-cols-12 gap-8 items-center">
             <div className="col-span-7">
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#F5A88C]">
                 <span>국내 영화 · OTT 지식 그래프 RAG 큐레이션</span>

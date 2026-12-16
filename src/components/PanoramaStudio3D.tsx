@@ -31,16 +31,19 @@ interface PanoramaStudio3DProps {
   onActiveIndexChange: (index: number) => void;
 }
 
-// Regular 6-sided seamless LED volume dimensions (touching edge-to-edge at PANEL_DIST)
-// chordWidth = 2 * 1360 * tan(30deg) = 1570.4
-const PANEL_DIST = 1360;
+// Regular N-sided seamless LED volume dimensions (touching edge-to-edge at computed panelDist)
 const SCREEN_W = 1570;
 const SCREEN_H_BASE = 870;
 const SCREEN_CENTER_Y_BASE = 460;
 
+function computePanelDistance(wallCount: number): number {
+  const halfStep = Math.PI / Math.max(wallCount, 3);
+  return Math.round(SCREEN_W / (2 * Math.tan(halfStep))) + 4;
+}
+
 function computeResponsiveScreenHeight(viewportW: number, viewportH: number): number {
-  const aspect = Math.max(viewportW / Math.max(viewportH, 320), 0.9);
-  return Math.round(THREE.MathUtils.clamp(SCREEN_W / aspect, 700, 1180));
+  const aspect = Math.max(viewportW / Math.max(viewportH, 320), 0.75);
+  return Math.round(THREE.MathUtils.clamp(SCREEN_W / aspect, 600, 1480));
 }
 
 type ViewScaleMode = "stage" | "focus" | "panorama";
@@ -123,7 +126,7 @@ function createVirtualStageFloorTexture(maxAnisotropy: number): THREE.CanvasText
   return tex;
 }
 
-function buildStudioOverheadTrussAndCanopy(): THREE.Group {
+function buildStudioOverheadTrussAndCanopy(panelDist: number, wallCount: number, stepAngle: number): THREE.Group {
   const group = new THREE.Group();
   const steelMat = new THREE.MeshStandardMaterial({
     color: "#1B1518",
@@ -157,14 +160,14 @@ function buildStudioOverheadTrussAndCanopy(): THREE.Group {
   group.add(canopyPanel);
 
   // Overhead Dark Steel Truss Grid & Beams
-  const beamGeoLong = new THREE.BoxGeometry(2800, 24, 24);
+  const beamGeoLong = new THREE.BoxGeometry(3400, 24, 24);
   [-840, -280, 280, 840].forEach((zPos) => {
     const beam = new THREE.Mesh(beamGeoLong, steelMat);
     beam.position.set(0, ceilingY + 95, zPos);
     group.add(beam);
   });
 
-  const beamGeoCross = new THREE.BoxGeometry(24, 24, 2800);
+  const beamGeoCross = new THREE.BoxGeometry(24, 24, 3400);
   [-880, -360, 360, 880].forEach((xPos) => {
     const beam = new THREE.Mesh(beamGeoCross, steelMat);
     beam.position.set(xPos, ceilingY + 95, 0);
@@ -172,22 +175,22 @@ function buildStudioOverheadTrussAndCanopy(): THREE.Group {
   });
 
   // Curved LED Volume Perimeter Upper Fascia Rings
-  const cornerRadius = PANEL_DIST / Math.cos(Math.PI / 6);
+  const cornerRadius = panelDist / Math.cos(stepAngle / 2);
   const upperFascia = new THREE.Mesh(
-    new THREE.TorusGeometry(cornerRadius - 10, 14, 12, 6),
+    new THREE.TorusGeometry(cornerRadius - 10, 14, 12, wallCount),
     steelMat
   );
   upperFascia.rotation.x = Math.PI / 2;
-  upperFascia.rotation.z = Math.PI / 6;
+  upperFascia.rotation.z = stepAngle / 2;
   upperFascia.position.y = SCREEN_CENTER_Y_BASE + SCREEN_H_BASE / 2 + 16;
   group.add(upperFascia);
 
   const upperLightRim = new THREE.Mesh(
-    new THREE.TorusGeometry(cornerRadius - 22, 4.5, 10, 6),
+    new THREE.TorusGeometry(cornerRadius - 22, 4.5, 10, wallCount),
     warmAccentMat
   );
   upperLightRim.rotation.x = Math.PI / 2;
-  upperLightRim.rotation.z = Math.PI / 6;
+  upperLightRim.rotation.z = stepAngle / 2;
   upperLightRim.position.y = SCREEN_CENTER_Y_BASE + SCREEN_H_BASE / 2 + 8;
   group.add(upperLightRim);
 
@@ -300,17 +303,18 @@ export function PanoramaStudio3D({
 
     const cssScene = new THREE.Scene();
 
+    const panelDist = computePanelDistance(wallCount);
     let dynamicScreenH = computeResponsiveScreenHeight(width, height);
     let dynamicCenterY = dynamicScreenH / 2 + 25;
 
     const fov = 48;
     const fovRad = THREE.MathUtils.degToRad(fov);
-    const initialAspect = Math.max(width / height, 0.8);
+    const initialAspect = Math.max(width / height, 0.75);
     const initialFocusDist = Math.max(
-      (dynamicScreenH * 0.996) / (2 * Math.tan(fovRad / 2)),
-      (SCREEN_W * 0.996) / (2 * Math.tan(fovRad / 2) * initialAspect)
+      dynamicScreenH / (2 * Math.tan(fovRad / 2)),
+      SCREEN_W / (2 * Math.tan(fovRad / 2) * initialAspect)
     );
-    const initialCamOffset = PANEL_DIST - Math.min(initialFocusDist, PANEL_DIST + 120);
+    const initialCamOffset = panelDist - initialFocusDist;
 
     const camera = new THREE.PerspectiveCamera(fov, width / height, 20, 9500);
     camera.position.set(0, dynamicCenterY, -initialCamOffset);
@@ -352,14 +356,17 @@ export function PanoramaStudio3D({
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
-    const floorMesh = new THREE.Mesh(new THREE.CylinderGeometry(1950, 2000, 30, 72), floorMat);
+    const floorMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(panelDist + 590, panelDist + 640, 30, 72),
+      floorMat
+    );
     floorMesh.position.y = -15;
     floorMesh.receiveShadow = true;
     webglScene.add(floorMesh);
 
-    const cornerRadius = PANEL_DIST / Math.cos(Math.PI / 6);
+    const cornerRadius = panelDist / Math.cos(stepAngle / 2);
     const lowerPlinthRim = new THREE.Mesh(
-      new THREE.TorusGeometry(cornerRadius - 12, 12, 12, 6),
+      new THREE.TorusGeometry(cornerRadius - 12, 12, 12, wallCount),
       new THREE.MeshStandardMaterial({
         color: "#1B1518",
         roughness: 0.48,
@@ -367,13 +374,13 @@ export function PanoramaStudio3D({
       })
     );
     lowerPlinthRim.rotation.x = Math.PI / 2;
-    lowerPlinthRim.rotation.z = Math.PI / 6;
+    lowerPlinthRim.rotation.z = stepAngle / 2;
     lowerPlinthRim.position.y = 12;
     webglScene.add(lowerPlinthRim);
 
     // Subtle glowing floor bounce halo directly inside the LED Volume curve
     const floorBounceHalo = new THREE.Mesh(
-      new THREE.RingGeometry(PANEL_DIST - 160, PANEL_DIST + 10, 64),
+      new THREE.RingGeometry(panelDist - 160, panelDist + 10, 64),
       new THREE.MeshBasicMaterial({
         color: "#D86B82",
         transparent: true,
@@ -386,11 +393,11 @@ export function PanoramaStudio3D({
     webglScene.add(floorBounceHalo);
 
     // Overhead Studio Rigging, Steel Trusses, & Glowing Warm Ceiling LED Diffuser
-    const overheadRig = buildStudioOverheadTrussAndCanopy();
+    const overheadRig = buildStudioOverheadTrussAndCanopy(panelDist, wallCount, stepAngle);
     overheadRig.position.y = dynamicScreenH - SCREEN_H_BASE;
     webglScene.add(overheadRig);
 
-    // Seamless Backing Shell behind the 6 edge-to-edge LED Panels
+    // Seamless Backing Shell behind the N edge-to-edge LED Panels
     const backingMat = new THREE.MeshStandardMaterial({
       color: "#120D10",
       roughness: 0.55,
@@ -406,8 +413,8 @@ export function PanoramaStudio3D({
 
     for (let i = 0; i < wallCount; i++) {
       const theta = i * stepAngle;
-      const wx = Math.sin(theta) * PANEL_DIST;
-      const wz = -Math.cos(theta) * PANEL_DIST;
+      const wx = Math.sin(theta) * panelDist;
+      const wz = -Math.cos(theta) * panelDist;
 
       const panelBackGroup = new THREE.Group();
       panelBackGroup.position.set(wx, 0, wz);
@@ -611,10 +618,10 @@ export function PanoramaStudio3D({
       // "focus": Default 100% edge-to-edge full-viewport framing (zero top/bottom/side margins), pulling back slightly during 3D rotation
       // "stage": Pulled-back Virtual Studio framing showing Curved Wings + Ceiling Softbox + Floor
       // "panorama": Wide 360 arc overview
-      const aspect = Math.max(currentWidth / currentHeight, 0.8);
-      const dHFocus = (dynamicScreenH * 0.996) / (2 * Math.tan(fovRad / 2));
-      const dWFocus = (SCREEN_W * 0.996) / (2 * Math.tan(fovRad / 2) * aspect);
-      const focusDist = Math.min(Math.max(dHFocus, dWFocus), PANEL_DIST + 120);
+      const aspect = Math.max(currentWidth / currentHeight, 0.75);
+      const dHFocus = dynamicScreenH / (2 * Math.tan(fovRad / 2));
+      const dWFocus = SCREEN_W / (2 * Math.tan(fovRad / 2) * aspect);
+      const focusDist = Math.max(dHFocus, dWFocus);
 
       const yawDelta = Math.abs(targetYawRef.current - currentYaw);
       const turnPullback = dragged
@@ -623,10 +630,10 @@ export function PanoramaStudio3D({
         ? Math.min(240, yawDelta * 260)
         : 0;
 
-      let targetOffsetFromCenter = PANEL_DIST - (focusDist + turnPullback);
+      let targetOffsetFromCenter = panelDist - (focusDist + turnPullback);
       if (viewScaleModeRef.current === "stage") {
-        const stageMinDist = Math.max(1280, dWFocus * 1.18);
-        targetOffsetFromCenter = PANEL_DIST - Math.min(stageMinDist, PANEL_DIST + 160);
+        const stageMinDist = Math.max(1450, dWFocus * 1.18);
+        targetOffsetFromCenter = panelDist - Math.min(stageMinDist, panelDist + 160);
       } else if (viewScaleModeRef.current === "panorama") {
         targetOffsetFromCenter = -240;
       }
@@ -634,6 +641,24 @@ export function PanoramaStudio3D({
       currentYaw = THREE.MathUtils.damp(currentYaw, targetYawRef.current, 6.8, dt);
       currentPitch = THREE.MathUtils.damp(currentPitch, targetPitchRef.current, 6.8, dt);
       currentCamOffset = THREE.MathUtils.damp(currentCamOffset, targetOffsetFromCenter, 6.2, dt);
+
+      const isFocusSettled =
+        viewScaleModeRef.current === "focus" &&
+        !dragged &&
+        !autoTourRef.current &&
+        Math.abs(targetYawRef.current - currentYaw) < 0.015 &&
+        Math.abs(targetPitchRef.current - currentPitch) < 0.015;
+
+      for (let i = 0; i < createdEls.length; i++) {
+        const isFront = i === activeIndexRef.current;
+        const shouldShow = !isFocusSettled || isFront;
+        const nextVis = shouldShow ? "visible" : "hidden";
+        const nextPtr = shouldShow ? "auto" : "none";
+        if (createdEls[i].style.visibility !== nextVis) {
+          createdEls[i].style.visibility = nextVis;
+          createdEls[i].style.pointerEvents = nextPtr;
+        }
+      }
 
       const cosP = Math.cos(currentPitch);
       _forwardDir.set(
@@ -781,7 +806,7 @@ export function PanoramaStudio3D({
           >
             {/* Minimal Translucent LED Wall Top Bar for Data Screens (Omitted on Full-Bleed Hero) */}
             {!wall.fullBleed && (
-              <div className="flex items-center justify-between border-b border-white/[0.1] bg-white/[0.04] px-14 py-3 shrink-0">
+              <div className="flex items-center justify-between border-b border-white/[0.1] bg-white/[0.04] px-16 py-3 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="font-mono-tabular rounded-full bg-gradient-to-r from-[#C24C67] to-[#E07A5F] px-2.5 py-0.5 text-[11px] font-bold text-white shrink-0">
                     {String(idx + 1).padStart(2, "0")}
@@ -803,7 +828,7 @@ export function PanoramaStudio3D({
               className={`flex-1 min-h-0 select-text ${
                 wall.fullBleed
                   ? "overflow-hidden"
-                  : "overflow-y-auto overscroll-contain overflow-x-hidden px-14 pt-5 pb-12"
+                  : "overflow-y-auto overscroll-contain overflow-x-hidden px-16 pt-5 pb-12"
               } ${isCurrent ? "animate-kinetic-rise" : ""}`}
             >
               {wall.render()}

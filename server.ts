@@ -7,6 +7,7 @@ import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
 import { GoogleGenAI, ThinkingLevel, Type, type GenerateContentParameters, type GenerateContentResponse } from "@google/genai";
 import { ragEngine, normalizeWorkKey, type RagCandidateWork } from "./server/ragEngine";
+import { fetchNetflixKoreaTop10 } from "./server/netflixTop10";
 import { streamParseKmdbJson } from "./server/kmdbStreamParser";
 import {
   getExportableNsmcTaggedRecords,
@@ -771,6 +772,7 @@ interface TmdbEnrichmentResult {
   voteCount?: number;
   popularity?: number;
   overview?: string;
+  genreIds?: number[];
   tmdbUrl: string;
 }
 
@@ -805,7 +807,15 @@ async function lookupTmdbMetadata(
   } | null = null;
 
   for (const q of queries) {
-    const searchRes = await fetchTmdbJson<{
+    const searchEndpoint =
+      preferredType === "영화"
+        ? "/search/movie"
+        : preferredType === "OTT 시리즈"
+        ? "/search/tv"
+        : "/search/multi";
+
+    const searchLang = /[a-zA-Z]/.test(q) && !/[가-힣]/.test(q) ? "en-US" : "ko-KR";
+    const rawSearch = await fetchTmdbJson<{
       results?: Array<{
         id?: number;
         media_type?: string;
@@ -820,24 +830,55 @@ async function lookupTmdbMetadata(
         vote_count?: number;
         popularity?: number;
         overview?: string;
+        genre_ids?: number[];
+        origin_country?: string[];
+        original_language?: string;
       }>;
-    }>("/search/multi", {
+    }>(searchEndpoint, {
       query: q,
-      language: "ko-KR",
+      language: searchLang,
       include_adult: "false",
     });
 
-    const filtered = (searchRes?.results ?? []).filter(
-      (r): r is typeof r & { id: number } =>
-        typeof r.id === "number" && (r.media_type === "movie" || r.media_type === "tv")
-    );
+    const wantType = preferredType === "영화" ? "movie" : preferredType === "OTT 시리즈" ? "tv" : null;
+    let filtered = (rawSearch?.results ?? [])
+      .map((r) => ({ ...r, media_type: r.media_type ?? wantType ?? undefined }))
+      .filter(
+        (r): r is typeof r & { id: number } =>
+          typeof r.id === "number" && (r.media_type === "movie" || r.media_type === "tv")
+      );
+
+    if (filtered.length === 0 && searchEndpoint !== "/search/multi") {
+      const multiRes = await fetchTmdbJson<{ results?: typeof filtered }>("/search/multi", {
+        query: q,
+        language: searchLang,
+        include_adult: "false",
+      });
+      filtered = (multiRes?.results ?? []).filter(
+        (r): r is typeof r & { id: number } =>
+          typeof r.id === "number" && (r.media_type === "movie" || r.media_type === "tv")
+      );
+    }
     if (filtered.length === 0) continue;
 
-    const wantType = preferredType === "영화" ? "movie" : preferredType === "OTT 시리즈" ? "tv" : null;
-    chosen =
-      filtered.find((r) => (!wantType || r.media_type === wantType) && Boolean(r.poster_path)) ??
-      filtered.find((r) => Boolean(r.poster_path)) ??
-      filtered[0];
+    const normQ = normalizeWorkKey(q);
+    const scoreCandidate = (r: (typeof filtered)[number]) => {
+      const dStr = r.release_date || r.first_air_date || "";
+      const yr = /^\d{4}/.test(dStr) ? Number(dStr.slice(0, 4)) : 0;
+      const isKr = r.original_language === "ko" || (r.origin_country ?? []).includes("KR");
+      const normTitle = normalizeWorkKey(r.title || r.name || "");
+      const normOrig = normalizeWorkKey(r.original_title || r.original_name || "");
+      const exactMatch = normTitle === normQ || normOrig === normQ;
+      return (
+        (exactMatch ? 75 : 0) +
+        (!wantType || r.media_type === wantType ? 40 : 0) +
+        (r.poster_path ? 25 : 0) +
+        (yr >= 2025 ? 28 : yr >= 2023 ? 18 : yr >= 2020 ? 8 : 0) +
+        (isKr ? 16 : 0) +
+        Math.min(15, Math.log10(Math.max(1, r.popularity ?? 1)) * 5)
+      );
+    };
+    chosen = [...filtered].sort((a, b) => scoreCandidate(b) - scoreCandidate(a))[0];
     if (chosen) break;
   }
 
@@ -846,7 +887,8 @@ async function lookupTmdbMetadata(
     return null;
   }
 
-  const mediaType: "movie" | "tv" = chosen.media_type === "tv" ? "tv" : "movie";
+  const mediaType: "movie" | "tv" =
+    chosen.media_type === "tv" || preferredType === "OTT 시리즈" ? "tv" : "movie";
   const detail = await fetchTmdbJson<{
     id?: number;
     title?: string;
@@ -860,6 +902,7 @@ async function lookupTmdbMetadata(
     vote_count?: number;
     popularity?: number;
     overview?: string;
+    genres?: Array<{ id?: number; name?: string }>;
     "watch/providers"?: {
       results?: {
         KR?: {
@@ -885,6 +928,9 @@ async function lookupTmdbMetadata(
 
   const dateStr = detail?.release_date || detail?.first_air_date || chosen.release_date || chosen.first_air_date || "";
   const yearNum = /^\d{4}/.test(dateStr) ? Number(dateStr.slice(0, 4)) : undefined;
+  const detailGenreIds = Array.isArray(detail?.genres)
+    ? detail.genres.map((g) => g.id).filter((id): id is number => typeof id === "number")
+    : [];
 
   const result: TmdbEnrichmentResult = {
     tmdbId: chosen.id,
@@ -900,6 +946,7 @@ async function lookupTmdbMetadata(
     voteCount: typeof detail?.vote_count === "number" ? detail.vote_count : undefined,
     popularity: typeof detail?.popularity === "number" ? Math.round(detail.popularity) : chosen.popularity ? Math.round(chosen.popularity) : undefined,
     overview: typeof detail?.overview === "string" && detail.overview.trim() ? detail.overview.trim() : undefined,
+    genreIds: detailGenreIds,
     tmdbUrl: `https://www.themoviedb.org/${mediaType}/${chosen.id}`,
   };
 
@@ -988,7 +1035,9 @@ function deriveFactMetricsFromTmdb(
   genreIds: number[],
   voteAverage: number,
   voteCount: number,
-  popularity: number
+  popularity: number,
+  releaseYear?: number,
+  isKorean?: boolean
 ) {
   const set = new Set(genreIds);
   const isThriller = set.has(53) || set.has(9648) || set.has(27);
@@ -1001,9 +1050,18 @@ function deriveFactMetricsFromTmdb(
     voteCount >= 10 && voteAverage > 0
       ? Math.round(Math.max(66, Math.min(96, voteAverage * 10 + (voteCount >= 500 ? 4 : 1))))
       : 79;
-  const popScore = Math.round(
+  const rawPopScore = Math.round(
     Math.max(70, Math.min(98, 66 + Math.log10(Math.max(10, popularity)) * 12))
   );
+  const currentYear = Number(getKstDateString().slice(0, 4));
+  let popScore = rawPopScore;
+  if (typeof releaseYear === "number") {
+    if (releaseYear >= currentYear) {
+      popScore = Math.min(96, Math.max(rawPopScore, 88) + (isKorean ? 4 : 2));
+    } else if (releaseYear < currentYear - 3) {
+      popScore = Math.min(isKorean ? 84 : 80, rawPopScore);
+    }
+  }
 
   return {
     funScore: ratingBase,
@@ -1068,6 +1126,7 @@ async function syncTmdbLiveCatalog(force = false) {
       };
     }
 
+    const currentYearPrefix = `${todayKst.slice(0, 4)}-01-01`;
     const feedSpecs: Array<{
       path: string;
       params: Record<string, string>;
@@ -1077,20 +1136,26 @@ async function syncTmdbLiveCatalog(force = false) {
     }> = [
       { path: "/movie/now_playing", params: { language: "ko-KR", region: "KR", page: "1" }, mediaType: "movie", tagPlatform: "극장", isTheatrical: true },
       { path: "/movie/now_playing", params: { language: "ko-KR", region: "KR", page: "2" }, mediaType: "movie", tagPlatform: "극장", isTheatrical: true },
+      { path: "/trending/movie/day", params: { language: "ko-KR", page: "1" }, mediaType: "movie" },
+      { path: "/trending/tv/day", params: { language: "ko-KR", page: "1" }, mediaType: "tv" },
       { path: "/trending/movie/week", params: { language: "ko-KR", page: "1" }, mediaType: "movie" },
       { path: "/trending/tv/week", params: { language: "ko-KR", page: "1" }, mediaType: "tv" },
+      { path: "/discover/movie", params: { language: "ko-KR", with_origin_country: "KR", "primary_release_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie" },
       { path: "/discover/movie", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie" },
-      { path: "/discover/movie", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "2" }, mediaType: "movie" },
       { path: "/discover/movie", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "vote_average.desc", "vote_count.gte": "300", include_adult: "false", page: "1" }, mediaType: "movie" },
+      { path: "/discover/tv", params: { language: "ko-KR", with_origin_country: "KR", "first_air_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv" },
       { path: "/discover/tv", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv" },
-      { path: "/discover/tv", params: { language: "ko-KR", with_origin_country: "KR", sort_by: "popularity.desc", include_adult: "false", page: "2" }, mediaType: "tv" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", "first_air_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Netflix" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", "first_air_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "2" }, mediaType: "tv", tagPlatform: "Netflix" },
       { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Netflix" },
-      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "1883", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "TVING" },
-      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "337", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Disney+" },
-      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "356", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Wavve" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "1883", "first_air_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "TVING" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "337", "first_air_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Disney+" },
+      { path: "/discover/tv", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "356", "first_air_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "tv", tagPlatform: "Wavve" },
+      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", "primary_release_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "Netflix" },
+      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", "primary_release_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "2" }, mediaType: "movie", tagPlatform: "Netflix" },
       { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "8", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "Netflix" },
-      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "1883", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "TVING" },
-      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "337", sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "Disney+" },
+      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "1883", "primary_release_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "TVING" },
+      { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "337", "primary_release_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "Disney+" },
     ];
 
     const feedResponses = await mapWithConcurrency(feedSpecs, 6, async (spec) => {
@@ -1132,6 +1197,28 @@ async function syncTmdbLiveCatalog(force = false) {
       }
     }
 
+    // Resolve actual KR watch/providers for recent 2025-2026 entries without an OTT tag
+    const untaggedRecent = Array.from(aggregated.values())
+      .filter((e) => {
+        if (e.platforms.size > 0) return false;
+        const d = (e.row.release_date || e.row.first_air_date || "").trim();
+        const yr = /^\d{4}/.test(d) ? Number(d.slice(0, 4)) : 0;
+        return yr >= 2025;
+      })
+      .slice(0, 24);
+
+    if (untaggedRecent.length > 0) {
+      await mapWithConcurrency(untaggedRecent, 6, async (entry) => {
+        const provData = await fetchTmdbJson<{
+          results?: { KR?: { flatrate?: Array<{ provider_id?: number; provider_name?: string }> } };
+        }>(`/${entry.mediaType}/${entry.row.id}/watch/providers`);
+        for (const p of provData?.results?.KR?.flatrate ?? []) {
+          const mapped = mapTmdbKrProviderName(p.provider_id, p.provider_name);
+          if (mapped) entry.platforms.add(mapped);
+        }
+      });
+    }
+
     const liveItems: MediaItem[] = [];
     for (const entry of aggregated.values()) {
       const { row, mediaType, platforms, isTheatrical } = entry;
@@ -1144,7 +1231,16 @@ async function syncTmdbLiveCatalog(force = false) {
       const popVal = Math.round(Number(row.popularity) || 0);
       const genreIds = Array.isArray(row.genre_ids) ? row.genre_ids : [];
       const mappedGenre = mapTmdbGenreIds(genreIds);
-      const derived = deriveFactMetricsFromTmdb(genreIds, voteAvg, voteCnt, popVal);
+      const isKorean =
+        row.original_language === "ko" || (row.origin_country ?? []).includes("KR");
+      const derived = deriveFactMetricsFromTmdb(
+        genreIds,
+        voteAvg,
+        voteCnt,
+        popVal,
+        yearNum,
+        isKorean
+      );
 
       if (platforms.size === 0) {
         if (mediaType === "movie" && (isTheatrical || yearNum >= 2025)) {
@@ -1244,7 +1340,7 @@ async function syncTmdbLiveCatalog(force = false) {
             releaseDate: tmdb.releaseDate,
             tmdbUrl: tmdb.tmdbUrl,
           },
-          verifiedAt: todayKst,
+          verifiedAt: w.verifiedAt,
         };
         return updated;
       });
@@ -1257,6 +1353,148 @@ async function syncTmdbLiveCatalog(force = false) {
 
     if (liveItems.length > 0) {
       ragEngine.upsertManyWorks(liveItems, getAiClientSafe());
+    }
+
+    // Sync official Netflix Tudum South Korea Top 10 (Movies & TV Shows)
+    const tudumEntries = await fetchNetflixKoreaTop10();
+    if (tudumEntries.length > 0) {
+      const existingByKey = new Map<string, MediaItem>();
+      for (const w of ragEngine.getAllWorks()) {
+        existingByKey.set(normalizeWorkKey(w.title), w);
+        if (w.originalTitle) existingByKey.set(normalizeWorkKey(w.originalTitle), w);
+      }
+
+      const top10Items = await mapWithConcurrency(tudumEntries, 5, async (entry): Promise<MediaItem | null> => {
+        let matched: MediaItem | undefined;
+        for (const q of entry.searchQueries) {
+          matched = existingByKey.get(normalizeWorkKey(q));
+          if (matched) break;
+        }
+
+        let tmdb: TmdbEnrichmentResult | null = null;
+        for (const q of entry.searchQueries) {
+          tmdb = await lookupTmdbMetadata(q, entry.rawTitle, entry.category);
+          if (tmdb) break;
+        }
+
+        const resolvedTitle = matched?.title || tmdb?.title || entry.rawTitle;
+        const resolvedGenreIds = tmdb?.genreIds ?? [];
+        const derived = deriveFactMetricsFromTmdb(
+          resolvedGenreIds,
+          tmdb?.voteAverage ?? matched?.tmdbMeta?.voteAverage ?? 7.5,
+          tmdb?.voteCount ?? matched?.tmdbMeta?.voteCount ?? 50,
+          tmdb?.popularity ?? matched?.tmdbMeta?.popularity ?? 50,
+          tmdb?.year ?? matched?.year ?? Number(todayKst.slice(0, 4)),
+          true
+        );
+
+        const rankPop = Math.max(derived.popularityIndex, 99 - (entry.rank - 1));
+        const rankMetric = `Netflix 한국 TOP 10 · ${entry.category === "영화" ? "영화" : "시리즈"} ${entry.rank}위 (${entry.weeksInTop10}주 연속)`;
+        const nfMeta = {
+          category: entry.category,
+          rank: entry.rank,
+          weeksInTop10: entry.weeksInTop10,
+          sourceUrl: entry.sourceUrl,
+          fetchedAt: todayKst,
+        };
+
+        if (matched) {
+          const mergedPlatforms = Array.from(
+            new Set<PlatformName>(["Netflix", ...matched.platforms, ...(tmdb?.krPlatforms ?? [])])
+          );
+          return {
+            ...matched,
+            platforms: mergedPlatforms,
+            posterUrl: matched.posterUrl || tmdb?.posterUrl,
+            posterLicenseNote: matched.posterLicenseNote || tmdb?.posterLicenseNote,
+            popularityIndex: Math.max(matched.popularityIndex, rankPop),
+            viewershipMetric: matched.kobisMeta ? matched.viewershipMetric : rankMetric,
+            sourceSummary: `Netflix Tudum 공식 TOP 10 · ${entry.category} ${entry.rank}위`,
+            verifiedAt: todayKst,
+            tmdbMeta: matched.tmdbMeta ?? (tmdb ? {
+              tmdbId: tmdb.tmdbId,
+              mediaType: tmdb.mediaType,
+              voteAverage: tmdb.voteAverage ?? 0,
+              voteCount: tmdb.voteCount ?? 0,
+              popularity: tmdb.popularity ?? 0,
+              releaseDate: tmdb.releaseDate,
+              tmdbUrl: tmdb.tmdbUrl,
+            } : undefined),
+            netflixTop10Meta: nfMeta,
+          };
+        }
+
+        if (!tmdb) return null;
+
+        const yearNum = tmdb.year ?? Number(todayKst.slice(0, 4));
+        const platforms = Array.from(new Set<PlatformName>(["Netflix", ...tmdb.krPlatforms]));
+        return {
+          id: `tmdb-${tmdb.mediaType}-${tmdb.tmdbId}`,
+          title: resolvedTitle,
+          originalTitle: tmdb.originalTitle || entry.rawTitle,
+          type: entry.category,
+          year: yearNum,
+          platforms,
+          genre: mapTmdbGenreIds(resolvedGenreIds),
+          runtimeLabel: entry.category === "영화" ? (tmdb.releaseDate ? `${tmdb.releaseDate.slice(0, 7)} 개봉` : "영화") : "OTT 시리즈",
+          posterUrl: tmdb.posterUrl,
+          posterLicenseNote: tmdb.posterLicenseNote,
+          viewershipMetric: rankMetric,
+          popularityIndex: rankPop,
+          ratingPercent: tmdb.voteAverage && tmdb.voteAverage > 0 ? Number((tmdb.voteAverage * 10).toFixed(1)) : 80,
+          rankDelta: 0,
+          funScore: derived.funScore,
+          axes: derived.axes,
+          moods: derived.moods,
+          situations: derived.situations,
+          criticSummary:
+            tmdb.overview ||
+            `Netflix 한국 공식 TOP 10 (${entry.category} ${entry.rank}위 · ${entry.weeksInTop10}주 연속 진입).`,
+          pros: [
+            rankMetric,
+            tmdb.voteAverage && tmdb.voteAverage > 0
+              ? `TMDB 평점 ★${tmdb.voteAverage}/10 (참여 ${(tmdb.voteCount ?? 0).toLocaleString()}명)`
+              : `Netflix 한국 공식 주간 차트 진입작`,
+          ],
+          cons: [
+            "Netflix Tudum 한국 공식 TOP 10 및 TMDB 메타데이터 기반 지표 (세부 관람평은 웹 리뷰 검색으로 확인 가능)",
+          ],
+          sampleReviews: [],
+          groundingSources: [
+            { title: `Netflix Tudum 한국 TOP 10`, uri: entry.sourceUrl },
+            { title: `TMDB (${resolvedTitle})`, uri: tmdb.tmdbUrl },
+          ],
+          sourceSummary: `Netflix Tudum 공식 TOP 10 · ${entry.category} ${entry.rank}위`,
+          verifiedAt: todayKst,
+          tmdbMeta: {
+            tmdbId: tmdb.tmdbId,
+            mediaType: tmdb.mediaType,
+            voteAverage: tmdb.voteAverage ?? 0,
+            voteCount: tmdb.voteCount ?? 0,
+            popularity: tmdb.popularity ?? 0,
+            releaseDate: tmdb.releaseDate,
+            tmdbUrl: tmdb.tmdbUrl,
+          },
+          netflixTop10Meta: nfMeta,
+        };
+      });
+
+      const validTop10 = top10Items.filter((x): x is MediaItem => Boolean(x));
+      if (validTop10.length > 0) {
+        const activeTop10Ids = new Set(validTop10.map((w) => w.id));
+        const staleTop10 = ragEngine
+          .getAllWorks()
+          .filter((w) => w.netflixTop10Meta && !activeTop10Ids.has(w.id))
+          .map((w) => ({
+            ...w,
+            netflixTop10Meta: undefined,
+            sourceSummary: w.tmdbMeta ? `TMDB 공식 · 평점 ★${w.tmdbMeta.voteAverage}` : w.sourceSummary,
+          }));
+        if (staleTop10.length > 0) {
+          ragEngine.upsertManyWorks(staleTop10, getAiClientSafe());
+        }
+        ragEngine.upsertManyWorks(validTop10, getAiClientSafe());
+      }
     }
 
     const snapshot = {
@@ -1314,6 +1552,24 @@ export async function createApp(): Promise<express.Express> {
       syncedAt: tmdbCatalogCache?.syncedAt ?? kobisCache?.syncedAt ?? new Date().toISOString(),
       kstDate: getKstDateString(),
       cached: Boolean(!force && tmdbCatalogCache),
+    });
+  });
+
+  app.get("/api/netflix/top10", async (req, res) => {
+    const force = req.query.force === "1" || req.query.force === "true";
+    try {
+      await syncTmdbLiveCatalog(force);
+    } catch {
+      // Non-fatal
+    }
+    const items = ragEngine
+      .getAllWorks()
+      .filter((w) => Boolean(w.netflixTop10Meta))
+      .sort((a, b) => (a.netflixTop10Meta?.rank ?? 99) - (b.netflixTop10Meta?.rank ?? 99));
+    res.json({
+      fetchedAt: getKstDateString(),
+      movies: items.filter((i) => i.netflixTop10Meta?.category === "영화"),
+      series: items.filter((i) => i.netflixTop10Meta?.category === "OTT 시리즈"),
     });
   });
 

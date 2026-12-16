@@ -44,6 +44,7 @@ const CHUNK_TYPE_LABELS: Record<RagEvidenceRef["chunkType"], string> = {
   web_grounding: "실시간 웹 근거",
   kmdb_archive: "한국영상자료원 KMDb",
   tmdb_meta: "TMDB 공식 메타·OTT",
+  netflix_top10: "Netflix 공식 TOP 10",
 };
 
 export const DetailModal: React.FC<DetailModalProps> = ({
@@ -246,6 +247,11 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                       <span className="text-[#9AA6BD]">시청률·흥행: </span>
                       <span className="font-semibold text-white">{item.viewershipMetric}</span>
                     </div>
+                    {item.netflixTop10Meta && (
+                      <div className="text-[11px] font-mono-tabular text-[#FB7185]">
+                        Netflix 한국 공식 TOP 10 · {item.netflixTop10Meta.category} {item.netflixTop10Meta.rank}위 ({item.netflixTop10Meta.weeksInTop10}주 진입)
+                      </div>
+                    )}
                     {item.tmdbMeta && item.tmdbMeta.voteAverage > 0 && (
                       <div className="text-[11px] font-mono-tabular text-[#F5C068]">
                         TMDB 공식 평점 ★{item.tmdbMeta.voteAverage}/10 · 참여 {item.tmdbMeta.voteCount.toLocaleString()}명
@@ -776,7 +782,12 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                       >
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="font-semibold text-[#F5A88C] truncate">
-                            {ev.sourceName} · {CHUNK_TYPE_LABELS[ev.chunkType] ?? "사실 근거"}
+                            {ev.sourceName} ·{" "}
+                            {ev.chunkType === "review_quote"
+                              ? item.isUserSearched
+                                ? "실관람 웹 리뷰"
+                                : "큐레이션 인용"
+                              : CHUNK_TYPE_LABELS[ev.chunkType] ?? "사실 근거"}
                           </span>
                           <span className="font-mono-tabular text-[#9AA6BD] shrink-0">
                             {ev.capturedAt}

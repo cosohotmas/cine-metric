@@ -106,6 +106,12 @@ function cosineSimilarity(a: number[], b: number[]): number {
 
 function deriveSourceSummary(work: MediaItem): string {
   if (work.sourceSummary && work.sourceSummary.trim()) return work.sourceSummary.trim();
+  if (work.netflixTop10Meta && work.tmdbMeta) {
+    return `Netflix 한국 TOP 10 (${work.netflixTop10Meta.category} ${work.netflixTop10Meta.rank}위) · TMDB ★${work.tmdbMeta.voteAverage}`;
+  }
+  if (work.netflixTop10Meta) {
+    return `Netflix 한국 공식 TOP 10 · ${work.netflixTop10Meta.category} ${work.netflixTop10Meta.rank}위`;
+  }
   if (work.kobisMeta && work.tmdbMeta) {
     return `KOBIS ${work.kobisMeta.rank}위 · TMDB ★${work.tmdbMeta.voteAverage}`;
   }
@@ -126,7 +132,14 @@ function deriveSourceSummary(work: MediaItem): string {
 
 function buildWorkChunks(work: MediaItem): FactChunk[] {
   const workKey = normalizeWorkKey(work.title) || work.id;
-  const capturedAt = work.verifiedAt ?? work.kobisMeta?.targetDate ?? `${work.year}-01-01`;
+  const isStaticCurated =
+    !work.isUserSearched &&
+    !work.kobisMeta &&
+    !work.id.startsWith("tmdb-") &&
+    !work.netflixTop10Meta;
+  const liveCapturedAt = work.verifiedAt ?? work.kobisMeta?.targetDate ?? getKstDateString();
+  const curatedCapturedAt = `${work.year} 큐레이션 DB`;
+  const overviewCapturedAt = isStaticCurated ? curatedCapturedAt : liveCapturedAt;
   const chunks: FactChunk[] = [];
 
   const overviewText = [
@@ -143,10 +156,30 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
     workTitle: work.title,
     chunkType: "overview",
     content: overviewText,
-    sourceName: work.kobisMeta ? "KOBIS 영화 메타" : "CineMetric 작품 DB",
-    capturedAt,
+    sourceName: work.kobisMeta
+      ? "KOBIS 영화 메타"
+      : work.netflixTop10Meta
+      ? "Netflix Tudum 공식 TOP 10"
+      : "CineMetric 작품 DB",
+    capturedAt: overviewCapturedAt,
     contentHash: hashText(overviewText),
   });
+
+  if (work.netflixTop10Meta) {
+    const nf = work.netflixTop10Meta;
+    const nfText = `Netflix 한국 공식 TOP 10 (${nf.fetchedAt}) · ${nf.category} ${nf.rank}위 · ${nf.weeksInTop10}주 연속 TOP 10 진입`;
+    chunks.push({
+      chunkId: `${workKey}__netflix_top10`,
+      workId: work.id,
+      workTitle: work.title,
+      chunkType: "netflix_top10",
+      content: nfText,
+      sourceName: "Netflix Tudum 한국 공식 TOP 10",
+      sourceUrl: nf.sourceUrl,
+      capturedAt: nf.fetchedAt,
+      contentHash: hashText(nfText),
+    });
+  }
 
   if (work.kobisMeta) {
     const kobisText = `KOBIS 박스오피스(${work.kobisMeta.targetDate}) ${work.kobisMeta.rank}위 · 일일 관객 ${work.kobisMeta.audiCnt.toLocaleString()}명 · 누적 관객 ${work.kobisMeta.totalAudiCnt.toLocaleString()}명 · 감독 ${work.kobisMeta.director || "미상"} · 개봉 ${work.kobisMeta.openDt}`;
@@ -158,7 +191,7 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
       content: kobisText,
       sourceName: "영화진흥위원회 KOBIS",
       sourceUrl: "https://www.kobis.or.kr/kobis/business/stat/boxs/findDailyBoxOfficeList.do",
-      capturedAt,
+      capturedAt: work.kobisMeta.targetDate || liveCapturedAt,
       contentHash: hashText(kobisText),
     });
   }
@@ -173,7 +206,7 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
       content: tmdbText,
       sourceName: "TMDB (The Movie Database)",
       sourceUrl: work.tmdbMeta.tmdbUrl,
-      capturedAt,
+      capturedAt: liveCapturedAt,
       contentHash: hashText(tmdbText),
     });
   }
@@ -187,7 +220,7 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
       chunkType: "pros_cons",
       content: pcText,
       sourceName: work.isUserSearched ? "웹 리뷰 종합" : "큐레이션 리뷰 분석",
-      capturedAt,
+      capturedAt: overviewCapturedAt,
       contentHash: hashText(pcText),
     });
   }
@@ -202,7 +235,7 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
       content: revText,
       sourceName: rev.source,
       sourceUrl: work.groundingSources?.[idx]?.uri,
-      capturedAt,
+      capturedAt: work.isUserSearched ? liveCapturedAt : curatedCapturedAt,
       contentHash: hashText(revText),
     });
   });
@@ -217,7 +250,7 @@ function buildWorkChunks(work: MediaItem): FactChunk[] {
       content: srcText,
       sourceName: src.title,
       sourceUrl: src.uri,
-      capturedAt,
+      capturedAt: liveCapturedAt,
       contentHash: hashText(srcText),
     });
   });
@@ -292,18 +325,35 @@ class RagFactEngine {
       const key = normalizeWorkKey(item.title);
       if (!key) continue;
       const existing = this.store.works[key];
+      const hasLiveRank = Boolean(existing?.kobisMeta || existing?.netflixTop10Meta || existing?.isUserSearched);
       const merged: MediaItem = existing
         ? {
             ...item,
             ...existing,
+            viewershipMetric: hasLiveRank ? existing.viewershipMetric : item.viewershipMetric,
+            popularityIndex: hasLiveRank ? existing.popularityIndex : item.popularityIndex,
+            verifiedAt: hasLiveRank ? existing.verifiedAt : undefined,
             posterUrl: existing.posterUrl || item.posterUrl,
             kobisMeta: existing.kobisMeta || item.kobisMeta,
-            sourceSummary: existing.sourceSummary || deriveSourceSummary(item),
+            netflixTop10Meta: existing.netflixTop10Meta,
+            sourceSummary: deriveSourceSummary({
+              ...item,
+              ...existing,
+              sourceSummary: hasLiveRank ? existing.sourceSummary : undefined,
+            }),
           }
         : {
             ...item,
             sourceSummary: deriveSourceSummary(item),
           };
+      const chunks = buildWorkChunks(merged);
+      merged.evidenceRefs = chunks.slice(0, 6).map((c) => ({
+        sourceName: c.sourceName,
+        chunkType: c.chunkType,
+        snippet: c.content.slice(0, 240),
+        capturedAt: c.capturedAt,
+        ...(c.sourceUrl ? { sourceUrl: c.sourceUrl } : {}),
+      }));
       this.store.works[key] = merged;
     }
 
@@ -389,12 +439,26 @@ class RagFactEngine {
       posterLicenseNote: item.posterLicenseNote || prev?.posterLicenseNote,
       kobisMeta: item.kobisMeta ?? prev?.kobisMeta,
       tmdbMeta: item.tmdbMeta ?? prev?.tmdbMeta,
+      netflixTop10Meta:
+        "netflixTop10Meta" in item ? item.netflixTop10Meta : prev?.netflixTop10Meta,
       groundingSources:
         item.groundingSources && item.groundingSources.length > 0
           ? item.groundingSources
           : prev?.groundingSources,
-      verifiedAt: item.verifiedAt ?? today,
-      sourceSummary: item.sourceSummary ?? deriveSourceSummary({ ...item, kobisMeta: item.kobisMeta ?? prev?.kobisMeta, tmdbMeta: item.tmdbMeta ?? prev?.tmdbMeta }),
+      verifiedAt:
+        item.verifiedAt ??
+        (item.kobisMeta || item.netflixTop10Meta || item.isUserSearched || item.id.startsWith("tmdb-")
+          ? today
+          : prev?.verifiedAt),
+      sourceSummary:
+        item.sourceSummary ??
+        deriveSourceSummary({
+          ...item,
+          kobisMeta: item.kobisMeta ?? prev?.kobisMeta,
+          tmdbMeta: item.tmdbMeta ?? prev?.tmdbMeta,
+          netflixTop10Meta:
+            "netflixTop10Meta" in item ? item.netflixTop10Meta : prev?.netflixTop10Meta,
+        }),
     };
 
     const chunks = buildWorkChunks(merged);

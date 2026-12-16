@@ -47,6 +47,7 @@ const CHUNK_TYPE_LABELS: Record<RagEvidenceRef["chunkType"], string> = {
   web_grounding: "실시간 웹 근거",
   kmdb_archive: "한국영상자료원 KMDb",
   tmdb_meta: "TMDB 공식 메타·OTT",
+  netflix_top10: "Netflix 공식 TOP 10",
 };
 
 export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = ({
@@ -925,7 +926,12 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
                           >
                             <div className="flex items-center justify-between gap-2 text-[10px]">
                               <span className="font-semibold text-[#F5A88C] truncate">
-                                {ev.sourceName} · {CHUNK_TYPE_LABELS[ev.chunkType] ?? "사실 근거"}
+                                {ev.sourceName} ·{" "}
+                                {ev.chunkType === "review_quote"
+                                  ? item.isUserSearched
+                                    ? "실관람 웹 리뷰"
+                                    : "큐레이션 인용"
+                                  : CHUNK_TYPE_LABELS[ev.chunkType] ?? "사실 근거"}
                               </span>
                               <span className="font-mono-tabular text-[#9AA6BD] shrink-0">
                                 {ev.capturedAt}

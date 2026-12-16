@@ -273,8 +273,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
         label: "극장 박스오피스",
         metric: `상영 ${kobisCount}편`,
         desc: "KOBIS 일별·주간 공식 관객수 순위",
-        match: (item) =>
-          Boolean(item.kobisMeta) || (item.platforms ?? []).includes("극장"),
+        match: (item) => Boolean(item.kobisMeta),
       },
       {
         id: "intent-thriller",
@@ -354,8 +353,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
   // Column 2: Official API & RAG Corpus Source Nodes
   const sourceNodes = useMemo<SourceNode[]>(() => {
     const kmdbTotal = ragStats?.kmdbWorks ?? 0;
-    const archive20YCount = catalog.filter((c) => c.year <= 2022).length;
-    const totalChunks = ragStats?.totalChunks ?? catalog.length * 3;
+    const totalChunks = ragStats?.totalChunks ?? null;
     const embeddedChunks = ragStats?.embeddedChunks ?? 0;
     const nsmcTotal = nsmcProgress?.validation?.totalCount ?? ragStats?.nsmcTotal ?? 0;
     const nsmcTagged = nsmcProgress?.taggedCount ?? ragStats?.nsmcTagged ?? 0;
@@ -381,10 +379,12 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
       {
         id: "src-kmdb",
         label: "한국영상자료원 KMDb · 20Y",
-        metric: kmdbTotal > 0 ? `소장 ${kmdbTotal.toLocaleString()}편` : `명작 ${archive20YCount}편`,
-        desc: "2006~2022 아카이브 + Drive 스트리밍 색인",
+        metric: kmdbTotal > 0 ? `소장 ${kmdbTotal.toLocaleString()}편` : "색인 0편",
+        desc:
+          kmdbTotal > 0
+            ? "2006~2022 아카이브 + Drive 스트리밍 색인"
+            : "KMDb 색인 없음 (정적 명작 목록만 보유)",
         match: (item) =>
-          item.year <= 2022 ||
           Boolean(item.evidenceRefs?.some((e) => e.chunkType === "kmdb_archive")),
       },
       ...(nsmcTotal > 0
@@ -416,7 +416,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
       {
         id: "src-rag",
         label: "Gemini 하이브리드 RAG",
-        metric: `청크 ${totalChunks.toLocaleString()}개`,
+        metric: totalChunks !== null ? `청크 ${totalChunks.toLocaleString()}개` : "청크 집계 중",
         desc:
           embeddedChunks > 0
             ? `시맨틱 벡터(${embeddedChunks.toLocaleString()}개) + 한국어 바이그램 역색인`
@@ -576,13 +576,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
       const matchingSources = sourceNodes.filter((s) => s.match(wNode));
       const matchingActions = actionNodes.filter((a) => a.match(wNode));
 
-      const fallbackIntent = intentNodes[intentNodes.length - 1];
-      const finalIntents =
-        matchingIntents.length > 0
-          ? matchingIntents
-          : fallbackIntent
-          ? [fallbackIntent]
-          : [];
+      const finalIntents = matchingIntents;
       const finalSources = matchingSources;
 
       if (finalSources.length === 0) {
@@ -617,9 +611,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
     if (col === 1) {
       const iObj = intentNodes.find((n) => n.id === id);
       const matchedWorks = iObj ? workNodes.filter((w) => iObj.match(w)) : [];
-      const targetWorkSet = new Set(
-        (matchedWorks.length > 0 ? matchedWorks : workNodes.slice(0, 3)).map((w) => w.id)
-      );
+      const targetWorkSet = new Set(matchedWorks.map((w) => w.id));
 
       for (const sId of edges12.get(id) ?? []) {
         const worksFromS = Array.from(edges23.get(sId) ?? []).filter((wid) =>
@@ -814,20 +806,20 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
 
   const focusedWork = useMemo(() => {
     if (effectiveAnchor.col === 3) {
-      return workNodes.find((w) => w.id === effectiveAnchor.id) ?? workNodes[0];
+      return workNodes.find((w) => w.id === effectiveAnchor.id) ?? null;
     }
     for (const w of workNodes) {
       if (highlighted.activeNodes.has(`3:${w.id}`)) return w;
     }
-    return workNodes[0];
+    return null;
   }, [effectiveAnchor, highlighted.activeNodes, workNodes]);
 
   const activeSourceLabels = useMemo(
     () =>
-      sourceNodes
-        .filter((s) => highlighted.activeNodes.has(`2:${s.id}`))
-        .map((s) => s.label),
-    [highlighted.activeNodes, sourceNodes]
+      focusedWork
+        ? sourceNodes.filter((s) => s.match(focusedWork)).map((s) => s.label)
+        : [],
+    [focusedWork, sourceNodes]
   );
 
   const activeActionLabels = useMemo(
@@ -899,7 +891,9 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
                 isStudio ? "text-[#A8968E]" : "text-[#64748B]"
               }`}
             >
-              코퍼스 {catalog.length}편 · 근거 청크 {(ragStats?.totalChunks ?? catalog.length * 3).toLocaleString()}개
+              {ragStats
+                ? `코퍼스 ${catalog.length}편 · 근거 청크 ${ragStats.totalChunks.toLocaleString()}개`
+                : `코퍼스 ${catalog.length}편 · 근거 청크 집계 중`}
             </span>
           </div>
           <h3 className="mt-1.5 font-display text-lg sm:text-xl font-bold">
@@ -1188,9 +1182,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
                       {isUngrounded
                         ? `${work.year} · 연결된 근거 출처 없음`
                         : isRankEstimated
-                        ? `${work.year} · 재미 ${work.funScore} 추정(순위 기반) · ${(work.platforms ?? [])
-                            .slice(0, 2)
-                            .join("/")}`
+                        ? `${work.year} · ${work.genre} · 재미 ${work.funScore}(순위 기반 추정)`
                         : `${work.year} · ${work.genre} · ${(work.platforms ?? [])
                             .slice(0, 2)
                             .join("/")}`}
@@ -1270,7 +1262,7 @@ const KnowledgeGraphRagMapInner: React.FC<KnowledgeGraphRagMapProps> = ({
             />
             <span className="font-semibold">추론 경로:</span>
             <span className="truncate">
-              {activeSourceLabels.slice(0, 3).join(" · ") || "근거 없음"}
+              {activeSourceLabels.slice(0, 6).join(" · ") || "근거 없음"}
             </span>
             <ArrowRight className="h-3 w-3 shrink-0 opacity-60" />
             <span className="font-bold">「{focusedWork.title}」</span>
