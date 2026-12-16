@@ -1161,7 +1161,7 @@ async function syncTmdbLiveCatalog(force = false) {
       { path: "/discover/movie", params: { language: "ko-KR", watch_region: "KR", with_watch_providers: "337", "primary_release_date.gte": currentYearPrefix, sort_by: "popularity.desc", include_adult: "false", page: "1" }, mediaType: "movie", tagPlatform: "Disney+" },
     ];
 
-    const feedResponses = await mapWithConcurrency(feedSpecs, 6, async (spec) => {
+    const feedResponses = await mapWithConcurrency(feedSpecs, 11, async (spec) => {
       const data = await fetchTmdbJson<{ results?: TmdbDiscoverRow[] }>(spec.path, spec.params);
       return { spec, rows: data?.results ?? [] };
     });
@@ -1200,7 +1200,7 @@ async function syncTmdbLiveCatalog(force = false) {
       }
     }
 
-    // Resolve actual KR watch/providers for recent 2025-2026 entries without an OTT tag
+    // Resolve actual KR watch/providers, enrich unenriched core works, and fetch Netflix Top 10 concurrently
     const untaggedRecent = Array.from(aggregated.values())
       .filter((e) => {
         if (e.platforms.size > 0) return false;
@@ -1208,19 +1208,60 @@ async function syncTmdbLiveCatalog(force = false) {
         const yr = /^\d{4}/.test(d) ? Number(d.slice(0, 4)) : 0;
         return yr >= 2025;
       })
-      .slice(0, 24);
+      .slice(0, process.env.VERCEL ? 16 : 24);
 
-    if (untaggedRecent.length > 0) {
-      await mapWithConcurrency(untaggedRecent, 6, async (entry) => {
-        const provData = await fetchTmdbJson<{
-          results?: { KR?: { flatrate?: Array<{ provider_id?: number; provider_name?: string }> } };
-        }>(`/${entry.mediaType}/${entry.row.id}/watch/providers`);
-        for (const p of provData?.results?.KR?.flatrate ?? []) {
-          const mapped = mapTmdbKrProviderName(p.provider_id, p.provider_name);
-          if (mapped) entry.platforms.add(mapped);
-        }
-      });
-    }
+    const unenrichedCore = ragEngine
+      .getAllWorks()
+      .filter((w) => !w.tmdbMeta && !w.id.startsWith("tmdb-"))
+      .slice(0, process.env.VERCEL ? 18 : 36);
+
+    const [, coreEnrichedList, tudumEntries] = await Promise.all([
+      untaggedRecent.length > 0
+        ? mapWithConcurrency(untaggedRecent, 8, async (entry) => {
+            const provData = await fetchTmdbJson<{
+              results?: { KR?: { flatrate?: Array<{ provider_id?: number; provider_name?: string }> } };
+            }>(`/${entry.mediaType}/${entry.row.id}/watch/providers`);
+            for (const p of provData?.results?.KR?.flatrate ?? []) {
+              const mapped = mapTmdbKrProviderName(p.provider_id, p.provider_name);
+              if (mapped) entry.platforms.add(mapped);
+            }
+          })
+        : Promise.resolve([]),
+      unenrichedCore.length > 0
+        ? mapWithConcurrency(unenrichedCore, 10, async (w) => {
+            const tmdb = await lookupTmdbMetadata(w.title, w.originalTitle, w.type);
+            if (!tmdb) return null;
+            const mergedPlatforms = Array.from(
+              new Set<PlatformName>([...w.platforms, ...tmdb.krPlatforms])
+            );
+            const updated: MediaItem = {
+              ...w,
+              posterUrl: w.posterUrl || tmdb.posterUrl,
+              posterLicenseNote: w.posterUrl ? w.posterLicenseNote : tmdb.posterLicenseNote,
+              platforms: mergedPlatforms,
+              groundingSources: Array.from(
+                new Map(
+                  [...(w.groundingSources ?? []), { title: `TMDB (${tmdb.title})`, uri: tmdb.tmdbUrl }].map(
+                    (s) => [s.uri, s]
+                  )
+                ).values()
+              ),
+              tmdbMeta: {
+                tmdbId: tmdb.tmdbId,
+                mediaType: tmdb.mediaType,
+                voteAverage: tmdb.voteAverage ?? 0,
+                voteCount: tmdb.voteCount ?? 0,
+                popularity: tmdb.popularity ?? 0,
+                releaseDate: tmdb.releaseDate,
+                tmdbUrl: tmdb.tmdbUrl,
+              },
+              verifiedAt: w.verifiedAt,
+            };
+            return updated;
+          })
+        : Promise.resolve([]),
+      fetchNetflixKoreaTop10().catch(() => []),
+    ]);
 
     const liveItems: MediaItem[] = [];
     for (const entry of aggregated.values()) {
@@ -1309,49 +1350,9 @@ async function syncTmdbLiveCatalog(force = false) {
       });
     }
 
-    // Enrich up to 36 existing curated works in ragEngine that don't yet have tmdbMeta
-    const unenrichedCore = ragEngine
-      .getAllWorks()
-      .filter((w) => !w.tmdbMeta && !w.id.startsWith("tmdb-"))
-      .slice(0, 36);
-
-    if (unenrichedCore.length > 0) {
-      const enriched = await mapWithConcurrency(unenrichedCore, 6, async (w) => {
-        const tmdb = await lookupTmdbMetadata(w.title, w.originalTitle, w.type);
-        if (!tmdb) return null;
-        const mergedPlatforms = Array.from(
-          new Set<PlatformName>([...w.platforms, ...tmdb.krPlatforms])
-        );
-        const updated: MediaItem = {
-          ...w,
-          posterUrl: w.posterUrl || tmdb.posterUrl,
-          posterLicenseNote: w.posterUrl ? w.posterLicenseNote : tmdb.posterLicenseNote,
-          platforms: mergedPlatforms,
-          groundingSources: Array.from(
-            new Map(
-              [...(w.groundingSources ?? []), { title: `TMDB (${tmdb.title})`, uri: tmdb.tmdbUrl }].map(
-                (s) => [s.uri, s]
-              )
-            ).values()
-          ),
-          tmdbMeta: {
-            tmdbId: tmdb.tmdbId,
-            mediaType: tmdb.mediaType,
-            voteAverage: tmdb.voteAverage ?? 0,
-            voteCount: tmdb.voteCount ?? 0,
-            popularity: tmdb.popularity ?? 0,
-            releaseDate: tmdb.releaseDate,
-            tmdbUrl: tmdb.tmdbUrl,
-          },
-          verifiedAt: w.verifiedAt,
-        };
-        return updated;
-      });
-
-      const validEnriched = enriched.filter((x): x is MediaItem => Boolean(x));
-      if (validEnriched.length > 0) {
-        ragEngine.upsertManyWorks(validEnriched, getAiClientSafe());
-      }
+    const validEnriched = coreEnrichedList.filter((x): x is MediaItem => Boolean(x));
+    if (validEnriched.length > 0) {
+      ragEngine.upsertManyWorks(validEnriched, getAiClientSafe());
     }
 
     if (liveItems.length > 0) {
@@ -1359,7 +1360,6 @@ async function syncTmdbLiveCatalog(force = false) {
     }
 
     // Sync official Netflix Tudum South Korea Top 10 (Movies & TV Shows)
-    const tudumEntries = await fetchNetflixKoreaTop10();
     if (tudumEntries.length > 0) {
       const existingByKey = new Map<string, MediaItem>();
       for (const w of ragEngine.getAllWorks()) {
