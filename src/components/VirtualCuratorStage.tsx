@@ -28,6 +28,10 @@ import { PosterImage } from "./PosterImage";
 import { AnimatedCuratorPortrait } from "./AnimatedCuratorPortrait";
 import { resolveRecommendationMedia } from "../utils/resolveRecommendationItem";
 import curatorNaturalYouthfulSrc from "../assets/images/curator_natural_youthful_1796988913004.jpg";
+import bgVeteranImg from "../assets/images/mood_high_stakes_drama_1796883706512.jpg";
+import bgRoundupImg from "../assets/images/korean_cinema_screening_hero_1796883707024.jpg";
+import bgMickeyImg from "../assets/images/mood_thriller_rainy_seoul_1796883706027.jpg";
+import bgConcreteImg from "../assets/images/poster_seoul_spring_1979_1796883847724.jpg";
 
 export interface QaTurn {
   id: string;
@@ -105,28 +109,28 @@ const CURATOR_BG_TRAILERS = [
     channelLabel: "CJ ENM Movie 공식",
     youtubeId: "AzgVWj5VqzM",
     startSec: 12,
-    fallbackImg: "/src/assets/images/mood_high_stakes_drama_1796883706512.jpg",
+    fallbackImg: bgVeteranImg,
   },
   {
     workTitle: "범죄도시 4",
     channelLabel: "에이비오 공식",
     youtubeId: "jrQ-pInzXHE",
     startSec: 10,
-    fallbackImg: "/src/assets/images/korean_cinema_screening_hero_1796883707024.jpg",
+    fallbackImg: bgRoundupImg,
   },
   {
     workTitle: "미키 17",
     channelLabel: "워너브라더스 코리아 공식",
     youtubeId: "MFXWhpcuIg4",
     startSec: 14,
-    fallbackImg: "/src/assets/images/mood_thriller_rainy_seoul_1796883706027.jpg",
+    fallbackImg: bgMickeyImg,
   },
   {
     workTitle: "콘크리트 유토피아",
     channelLabel: "롯데엔터테인먼트 공식",
     youtubeId: "hEqcL5MjQOY",
     startSec: 15,
-    fallbackImg: "/src/assets/images/poster_seoul_spring_1979_1796883847724.jpg",
+    fallbackImg: bgConcreteImg,
   },
 ];
 

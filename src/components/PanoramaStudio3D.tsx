@@ -205,19 +205,20 @@ export function PanoramaStudio3D({
   const containerRef = useRef<HTMLDivElement>(null);
   const webglMountRef = useRef<HTMLDivElement>(null);
   const cssMountRef = useRef<HTMLDivElement>(null);
+  const flatStageRef = useRef<HTMLDivElement>(null);
 
   const [portalEls, setPortalEls] = useState<HTMLDivElement[]>([]);
   const [viewScaleMode, setViewScaleMode] = useState<ViewScaleMode>("focus");
   const [autoTour, setAutoTour] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(true);
-  const [glError, setGlError] = useState<string | null>(null);
+  const [webglActive, setWebglActive] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
 
   const wallCount = walls.length || 6;
   const stepAngle = (Math.PI * 2) / wallCount;
 
   // Refs synced into animation loop
-  const targetYawRef = useRef(0);
+  const targetYawRef = useRef(activeIndex * stepAngle);
   const targetPitchRef = useRef(0);
   const viewScaleModeRef = useRef<ViewScaleMode>(viewScaleMode);
   const autoTourRef = useRef(autoTour);
@@ -255,40 +256,68 @@ export function PanoramaStudio3D({
     const container = containerRef.current;
     const webglMount = webglMountRef.current;
     const cssMount = cssMountRef.current;
-    if (!container || !webglMount || !cssMount) return;
+    const flatStage = flatStageRef.current;
+    if (!container || !webglMount || !cssMount || !flatStage) return;
 
     const { supported, isSoftwareGl } = detectSoftwareWebGL();
-    if (!supported) {
-      setGlError("현재 브라우저에서 3D WebGL 가속을 사용할 수 없습니다.");
-      return;
+    let renderer: THREE.WebGLRenderer | null = null;
+
+    if (supported) {
+      const initW = Math.max(container.clientWidth, 320);
+      const initH = Math.max(container.clientHeight, 320);
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: !isSoftwareGl,
+          powerPreference: "high-performance",
+          alpha: false,
+        });
+        renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(initW, initH, false);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.08;
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.shadowMap.enabled = !isSoftwareGl;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.domElement.style.display = "block";
+        renderer.domElement.style.width = "100%";
+        renderer.domElement.style.height = "100%";
+        webglMount.appendChild(renderer.domElement);
+      } catch {
+        renderer = null;
+      }
     }
+
+    if (!renderer) {
+      setWebglActive(false);
+      webglMount.style.visibility = "hidden";
+      cssMount.style.visibility = "hidden";
+      flatStage.style.visibility = "visible";
+      flatStage.style.pointerEvents = "auto";
+
+      const fallbackEls: HTMLDivElement[] = [];
+      for (let i = 0; i < wallCount; i++) {
+        const el = document.createElement("div");
+        el.style.position = "absolute";
+        el.style.inset = "0";
+        el.style.width = "100%";
+        el.style.height = "100%";
+        el.style.display = i === activeIndexRef.current ? "block" : "none";
+        el.dataset.wallIndex = String(i);
+        flatStage.appendChild(el);
+        fallbackEls.push(el);
+      }
+      setPortalEls(fallbackEls);
+
+      return () => {
+        flatStage.replaceChildren();
+        setPortalEls([]);
+      };
+    }
+
+    setWebglActive(true);
 
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 320);
-
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
-        powerPreference: "high-performance",
-        alpha: false,
-      });
-    } catch {
-      setGlError("3D 그래픽 컨텍스트를 초기화하지 못했습니다.");
-      return;
-    }
-
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height, false);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.domElement.style.display = "block";
-    renderer.domElement.style.width = "100%";
-    renderer.domElement.style.height = "100%";
-    webglMount.appendChild(renderer.domElement);
 
     const cssRenderer = new CSS3DRenderer();
     cssRenderer.setSize(width, height);
@@ -406,6 +435,7 @@ export function PanoramaStudio3D({
     const backingGeo = new THREE.BoxGeometry(SCREEN_W + 4, SCREEN_H_BASE + 30, 24);
     const floorStripGeo = new THREE.BoxGeometry(SCREEN_W - 20, 4, 8);
 
+    const wrapperEls: HTMLDivElement[] = [];
     const createdEls: HTMLDivElement[] = [];
     const backingMeshes: THREE.Mesh[] = [];
     const cssObjects: CSS3DObject[] = [];
@@ -440,22 +470,83 @@ export function PanoramaStudio3D({
 
       webglScene.add(panelBackGroup);
 
-      // Edge-to-Edge Seamless CSS3D LED Screen Portal
+      // Edge-to-Edge Seamless CSS3D LED Screen Wrapper + Detachable 2D Portal Surface
+      const wrapperEl = document.createElement("div");
+      wrapperEl.style.width = `${SCREEN_W}px`;
+      wrapperEl.style.height = `${dynamicScreenH}px`;
+      wrapperEl.style.backfaceVisibility = "hidden";
+      wrapperEl.style.webkitBackfaceVisibility = "hidden";
+      wrapperEl.style.pointerEvents = "auto";
+      wrapperEl.dataset.wallIndex = String(i);
+      wrapperEls.push(wrapperEl);
+
       const screenEl = document.createElement("div");
-      screenEl.style.width = `${SCREEN_W}px`;
-      screenEl.style.height = `${dynamicScreenH}px`;
-      screenEl.style.backfaceVisibility = "hidden";
-      screenEl.style.webkitBackfaceVisibility = "hidden";
+      screenEl.style.width = "100%";
+      screenEl.style.height = "100%";
       screenEl.style.pointerEvents = "auto";
       screenEl.dataset.wallIndex = String(i);
+      wrapperEl.appendChild(screenEl);
       createdEls.push(screenEl);
 
-      const cssObj = new CSS3DObject(screenEl);
+      const cssObj = new CSS3DObject(wrapperEl);
       cssObj.position.set(wx, dynamicCenterY, wz);
       cssObj.rotation.y = -theta;
       cssObjects.push(cssObj);
       cssScene.add(cssObj);
     }
+
+    let flatActiveIdx = -1;
+    let lastSettled: boolean | null = null;
+
+    const syncFlatStage = (isSettled: boolean, idx: number) => {
+      if (isSettled) {
+        if (flatActiveIdx !== idx || lastSettled !== true) {
+          if (flatActiveIdx !== -1 && flatActiveIdx !== idx && createdEls[flatActiveIdx]) {
+            const prevEl = createdEls[flatActiveIdx];
+            prevEl.style.position = "";
+            prevEl.style.inset = "";
+            wrapperEls[flatActiveIdx]?.appendChild(prevEl);
+          }
+          const nextEl = createdEls[idx];
+          if (nextEl) {
+            nextEl.style.position = "absolute";
+            nextEl.style.inset = "0";
+            nextEl.style.width = "100%";
+            nextEl.style.height = "100%";
+            nextEl.style.visibility = "visible";
+            nextEl.style.pointerEvents = "auto";
+            if (nextEl.parentNode !== flatStage) {
+              flatStage.appendChild(nextEl);
+            }
+          }
+          flatStage.style.visibility = "visible";
+          flatStage.style.pointerEvents = "auto";
+          cssMount.style.visibility = "hidden";
+          webglMount.style.visibility = "hidden";
+          flatActiveIdx = idx;
+          lastSettled = true;
+        }
+      } else if (lastSettled !== false) {
+        if (flatActiveIdx !== -1 && createdEls[flatActiveIdx]) {
+          const prevEl = createdEls[flatActiveIdx];
+          prevEl.style.position = "";
+          prevEl.style.inset = "";
+          prevEl.style.width = "100%";
+          prevEl.style.height = "100%";
+          wrapperEls[flatActiveIdx]?.appendChild(prevEl);
+        }
+        flatActiveIdx = -1;
+        flatStage.style.visibility = "hidden";
+        flatStage.style.pointerEvents = "none";
+        cssMount.style.visibility = "visible";
+        webglMount.style.visibility = "visible";
+        lastSettled = false;
+      }
+    };
+
+    targetYawRef.current = activeIndexRef.current * stepAngle;
+    targetPitchRef.current = 0;
+    syncFlatStage(viewScaleModeRef.current === "focus", activeIndexRef.current);
 
     setPortalEls(createdEls);
 
@@ -569,8 +660,8 @@ export function PanoramaStudio3D({
 
         overheadRig.position.y = dynamicScreenH - SCREEN_H_BASE;
         const backingScaleY = (dynamicScreenH + 30) / (SCREEN_H_BASE + 30);
-        for (let i = 0; i < createdEls.length; i++) {
-          createdEls[i].style.height = `${dynamicScreenH}px`;
+        for (let i = 0; i < wrapperEls.length; i++) {
+          wrapperEls[i].style.height = `${dynamicScreenH}px`;
           backingMeshes[i].scale.y = backingScaleY;
           backingMeshes[i].position.y = dynamicCenterY;
           cssObjects[i].position.y = dynamicCenterY;
@@ -586,9 +677,14 @@ export function PanoramaStudio3D({
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
-      setGlError("3D 버추얼 스튜디오 컨텍스트가 일시 중단되었습니다.");
+      syncFlatStage(true, activeIndexRef.current);
     };
-    const onContextRestored = () => setGlError(null);
+    const onContextRestored = () => {
+      syncFlatStage(
+        viewScaleModeRef.current === "focus" && !dragged && !autoTourRef.current,
+        activeIndexRef.current
+      );
+    };
     renderer.domElement.addEventListener("webglcontextlost", onContextLost);
     renderer.domElement.addEventListener("webglcontextrestored", onContextRestored);
 
@@ -649,6 +745,8 @@ export function PanoramaStudio3D({
         Math.abs(targetYawRef.current - currentYaw) < 0.015 &&
         Math.abs(targetPitchRef.current - currentPitch) < 0.015;
 
+      syncFlatStage(isFocusSettled, activeIndexRef.current);
+
       for (let i = 0; i < createdEls.length; i++) {
         const isFront = i === activeIndexRef.current;
         const shouldShow = !isFocusSettled || isFront;
@@ -660,33 +758,35 @@ export function PanoramaStudio3D({
         }
       }
 
-      const cosP = Math.cos(currentPitch);
-      _forwardDir.set(
-        Math.sin(currentYaw) * cosP,
-        Math.sin(currentPitch),
-        -Math.cos(currentYaw) * cosP
-      );
-
-      const sinY = Math.sin(currentYaw);
-      const cosY = -Math.cos(currentYaw);
-      camera.position.set(sinY * currentCamOffset, dynamicCenterY, cosY * currentCamOffset);
-      _lookTarget.copy(camera.position).addScaledVector(_forwardDir, 600);
-      camera.lookAt(_lookTarget);
-
-      for (let i = 0; i < floorGlowMats.length; i++) {
-        const goal = i === activeIndexRef.current ? 1.15 : 0.22;
-        floorGlowMats[i].emissiveIntensity = THREE.MathUtils.damp(
-          floorGlowMats[i].emissiveIntensity,
-          goal,
-          6,
-          dt
+      if (!isFocusSettled) {
+        const cosP = Math.cos(currentPitch);
+        _forwardDir.set(
+          Math.sin(currentYaw) * cosP,
+          Math.sin(currentPitch),
+          -Math.cos(currentYaw) * cosP
         );
+
+        const sinY = Math.sin(currentYaw);
+        const cosY = -Math.cos(currentYaw);
+        camera.position.set(sinY * currentCamOffset, dynamicCenterY, cosY * currentCamOffset);
+        _lookTarget.copy(camera.position).addScaledVector(_forwardDir, 600);
+        camera.lookAt(_lookTarget);
+
+        for (let i = 0; i < floorGlowMats.length; i++) {
+          const goal = i === activeIndexRef.current ? 1.15 : 0.22;
+          floorGlowMats[i].emissiveIntensity = THREE.MathUtils.damp(
+            floorGlowMats[i].emissiveIntensity,
+            goal,
+            6,
+            dt
+          );
+        }
+
+        renderer.render(webglScene, camera);
+        cssRenderer.render(cssScene, camera);
       }
 
-      renderer.render(webglScene, camera);
-      cssRenderer.render(cssScene, camera);
-
-      if (isSoftwareGl && gl2 && typeof gl2.fenceSync === "function") {
+      if (!isFocusSettled && isSoftwareGl && gl2 && typeof gl2.fenceSync === "function") {
         const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
         gl2.flush();
         const poll = () => {
@@ -734,6 +834,7 @@ export function PanoramaStudio3D({
       });
       renderer.dispose();
 
+      flatStage.replaceChildren();
       if (renderer.domElement.parentNode === webglMount) {
         webglMount.removeChild(renderer.domElement);
       }
@@ -743,6 +844,13 @@ export function PanoramaStudio3D({
       setPortalEls([]);
     };
   }, [wallCount, stepAngle]);
+
+  useEffect(() => {
+    if (webglActive || portalEls.length === 0) return;
+    portalEls.forEach((el, idx) => {
+      el.style.display = idx === activeIndex ? "block" : "none";
+    });
+  }, [webglActive, portalEls, activeIndex]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -781,7 +889,7 @@ export function PanoramaStudio3D({
     <div
       ref={containerRef}
       className={`relative h-[calc(100vh-44px)] min-h-[640px] w-full overflow-hidden bg-[#100B0E] select-none ${
-        isDragging ? "cursor-grabbing" : "cursor-grab"
+        isDragging ? "cursor-grabbing" : webglActive ? "cursor-grab" : "cursor-default"
       }`}
     >
       {/* Layer 1: WebGL Virtual Production LED Volume Stage */}
@@ -789,6 +897,9 @@ export function PanoramaStudio3D({
 
       {/* Layer 2: CSS3DRenderer Seamless Curved LED Screens */}
       <div ref={cssMountRef} className="absolute inset-0 z-10 overflow-hidden" />
+
+      {/* Layer 3: Flat 2D Full-Viewport Stage when settled in Focus mode (prevents CSS3D zoom/compositing culling) */}
+      <div ref={flatStageRef} className="absolute inset-0 z-[12] overflow-hidden pointer-events-none" />
 
       {/* Portal Live Dark Translucent Glass UI directly onto LED Wall Segments */}
       {portalEls.map((el, idx) => {
@@ -838,16 +949,8 @@ export function PanoramaStudio3D({
         );
       })}
 
-      {/* Error Fallback */}
-      {glError && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#100B0E] p-6 text-center text-[#FAF3EE]">
-          <p className="font-display text-lg font-bold">3D 버추얼 스튜디오를 표시할 수 없습니다</p>
-          <p className="mt-1 text-xs text-[#C9B8B0]">{glError}</p>
-        </div>
-      )}
-
       {/* Top-Left Stage Readout (Shown in pulled-back stage/panorama modes so focus mode stays edge-to-edge clean) */}
-      {!glError && activeWall && viewScaleMode !== "focus" && (
+      {webglActive && activeWall && viewScaleMode !== "focus" && (
         <div className="pointer-events-none absolute left-4 top-3 z-20 hidden sm:flex items-center gap-2.5 rounded-full border border-white/15 bg-[#1B1318]/95 px-3.5 py-1.5 text-xs text-[#FAF3EE] shadow-md">
           <Compass className={`h-3.5 w-3.5 text-[#F09472] ${autoTour ? "animate-spin" : ""}`} />
           <span className="font-mono-tabular font-semibold text-[#F09472]">
@@ -858,142 +961,142 @@ export function PanoramaStudio3D({
       )}
 
       {/* Top-Right Subtle Navigation Hint (shown when studio menu dock is opened) */}
-      {!glError && !dockCollapsed && (
+      {webglActive && !dockCollapsed && (
         <div className="pointer-events-none absolute right-4 top-3 z-20 hidden md:flex items-center rounded-full border border-white/15 bg-[#1B1318]/95 px-3.5 py-1.5 text-[11px] text-[#C9B8B0] shadow-md">
           드래그 360° 회전 · 양옆 곡면 스크린 클릭 시 정면 이동 · 방향키(←/→)
         </div>
       )}
 
       {/* Left / Right Studio Rotation Arrows */}
-      {!glError && (
-        <>
-          <button
-            type="button"
-            onClick={goPrev}
-            aria-label="이전 스크린으로 회전"
-            className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#1B1318]/75 text-[#FAF3EE] shadow-lg hover:border-[#F09472] hover:bg-[#1B1318]/95 hover:text-white hover:scale-105 transition-all duration-200"
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
+      <>
+        <button
+          type="button"
+          onClick={goPrev}
+          aria-label="이전 스크린으로 회전"
+          className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#1B1318]/75 text-[#FAF3EE] shadow-lg hover:border-[#F09472] hover:bg-[#1B1318]/95 hover:text-white hover:scale-105 transition-all duration-200"
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </button>
 
-          <button
-            type="button"
-            onClick={goNext}
-            aria-label="다음 스크린으로 회전"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#1B1318]/75 text-[#FAF3EE] shadow-lg hover:border-[#F09472] hover:bg-[#1B1318]/95 hover:text-white hover:scale-105 transition-all duration-200"
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
-        </>
-      )}
+        <button
+          type="button"
+          onClick={goNext}
+          aria-label="다음 스크린으로 회전"
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-[#1B1318]/75 text-[#FAF3EE] shadow-lg hover:border-[#F09472] hover:bg-[#1B1318]/95 hover:text-white hover:scale-105 transition-all duration-200"
+        >
+          <ChevronRight className="h-5 w-5" />
+        </button>
+      </>
 
       {/* Collapsible Floating Pill Dock (Zero backdrop-filter over WebGL) */}
-      {!glError && (
-        <div className="pointer-events-auto absolute bottom-1.5 left-1/2 z-20 -translate-x-1/2 max-w-[96%]">
-          {dockCollapsed ? (
+      <div className="pointer-events-auto absolute bottom-1.5 left-1/2 z-20 -translate-x-1/2 max-w-[96%]">
+        {dockCollapsed ? (
+          <button
+            type="button"
+            onClick={() => setDockCollapsed(false)}
+            className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-[#1B1318]/90 px-3.5 py-1 text-[11px] font-semibold text-[#FAF3EE] shadow-lg hover:border-[#F09472] transition-all"
+          >
+            {activeWall && (
+              <>
+                <Compass className={`h-3 w-3 text-[#F09472] ${autoTour ? "animate-spin" : ""}`} />
+                <span className="font-mono-tabular text-[#F09472]">
+                  {String(activeIndex + 1).padStart(2, "0")}/{String(wallCount).padStart(2, "0")}
+                </span>
+                <span className="text-[#DFD2CC] hidden sm:inline">{activeWall.shortLabel}</span>
+                <span aria-hidden="true" className="h-3 w-px bg-white/15" />
+              </>
+            )}
+            <ChevronUp className="h-3 w-3 text-[#F09472]" />
+            <span>스튜디오 메뉴</span>
+          </button>
+        ) : (
+          <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-[#1B1318]/95 px-3 py-1.5 shadow-2xl">
+            <div className="flex flex-wrap items-center justify-center gap-1 text-[11px]">
+              {walls.map((w, idx) => {
+                const active = idx === activeIndex;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setAutoTour(false);
+                      onActiveIndexChange(idx);
+                    }}
+                    className={`rounded-full px-3 py-1.5 transition-all duration-200 whitespace-nowrap ${
+                      active
+                        ? "bg-[#FAF3EE] text-[#1A1216] font-bold shadow-sm -translate-y-0.5"
+                        : "bg-white/[0.06] text-[#DFD2CC] hover:bg-white/[0.14] hover:text-white hover:-translate-y-0.5"
+                    }`}
+                  >
+                    {w.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {webglActive && (
+              <>
+                <span aria-hidden="true" className="hidden lg:inline-block h-4 w-px bg-white/15 mx-1" />
+
+                <div className="flex items-center gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setViewScaleMode((m) =>
+                        m === "focus" ? "stage" : m === "stage" ? "panorama" : "focus"
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-[#FAF3EE] hover:border-[#F09472] transition-all whitespace-nowrap"
+                  >
+                    {viewScaleMode === "focus" ? (
+                      <>
+                        <Minimize2 className="h-3 w-3 text-[#F09472]" />
+                        스튜디오 뷰
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="h-3 w-3 text-[#F09472]" />
+                        {viewScaleMode === "stage" ? "파노라마" : "풀 스크린"}
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAutoTour((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 transition-all whitespace-nowrap ${
+                      autoTour
+                        ? "border-[#E0647B] bg-[#3E1E29] text-[#FFD8CF] font-semibold"
+                        : "border-white/15 bg-white/[0.06] text-[#FAF3EE] hover:border-[#F09472]"
+                    }`}
+                  >
+                    {autoTour ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                    {autoTour ? "순회 중" : "360° 순회"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={resetStudioView}
+                    aria-label="정면 초기화"
+                    className="inline-flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] p-1.5 text-[#FAF3EE] hover:border-[#F09472] transition-all"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                </div>
+              </>
+            )}
+
             <button
               type="button"
-              onClick={() => setDockCollapsed(false)}
-              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-[#1B1318]/90 px-3.5 py-1 text-[11px] font-semibold text-[#FAF3EE] shadow-lg hover:border-[#F09472] transition-all"
+              onClick={() => setDockCollapsed(true)}
+              aria-label="하단 바 접기"
+              className="inline-flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] p-1.5 text-[#C9B8B0] hover:text-white transition-colors"
             >
-              {activeWall && (
-                <>
-                  <Compass className={`h-3 w-3 text-[#F09472] ${autoTour ? "animate-spin" : ""}`} />
-                  <span className="font-mono-tabular text-[#F09472]">
-                    {String(activeIndex + 1).padStart(2, "0")}/{String(wallCount).padStart(2, "0")}
-                  </span>
-                  <span className="text-[#DFD2CC] hidden sm:inline">{activeWall.shortLabel}</span>
-                  <span aria-hidden="true" className="h-3 w-px bg-white/15" />
-                </>
-              )}
-              <ChevronUp className="h-3 w-3 text-[#F09472]" />
-              <span>스튜디오 메뉴</span>
+              <ChevronDown className="h-3.5 w-3.5" />
             </button>
-          ) : (
-            <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-[#1B1318]/95 px-3 py-1.5 shadow-2xl">
-              <div className="flex flex-wrap items-center justify-center gap-1 text-[11px]">
-                {walls.map((w, idx) => {
-                  const active = idx === activeIndex;
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() => {
-                        setAutoTour(false);
-                        onActiveIndexChange(idx);
-                      }}
-                      className={`rounded-full px-3 py-1.5 transition-all duration-200 whitespace-nowrap ${
-                        active
-                          ? "bg-[#FAF3EE] text-[#1A1216] font-bold shadow-sm -translate-y-0.5"
-                          : "bg-white/[0.06] text-[#DFD2CC] hover:bg-white/[0.14] hover:text-white hover:-translate-y-0.5"
-                      }`}
-                    >
-                      {w.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <span aria-hidden="true" className="hidden lg:inline-block h-4 w-px bg-white/15 mx-1" />
-
-              <div className="flex items-center gap-1 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setViewScaleMode((m) =>
-                      m === "focus" ? "stage" : m === "stage" ? "panorama" : "focus"
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-[#FAF3EE] hover:border-[#F09472] transition-all whitespace-nowrap"
-                >
-                  {viewScaleMode === "focus" ? (
-                    <>
-                      <Minimize2 className="h-3 w-3 text-[#F09472]" />
-                      스튜디오 뷰
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 className="h-3 w-3 text-[#F09472]" />
-                      {viewScaleMode === "stage" ? "파노라마" : "풀 스크린"}
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setAutoTour((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 transition-all whitespace-nowrap ${
-                    autoTour
-                      ? "border-[#E0647B] bg-[#3E1E29] text-[#FFD8CF] font-semibold"
-                      : "border-white/15 bg-white/[0.06] text-[#FAF3EE] hover:border-[#F09472]"
-                  }`}
-                >
-                  {autoTour ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                  {autoTour ? "순회 중" : "360° 순회"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={resetStudioView}
-                  aria-label="정면 초기화"
-                  className="inline-flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] p-1.5 text-[#FAF3EE] hover:border-[#F09472] transition-all"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDockCollapsed(true)}
-                  aria-label="하단 바 접기"
-                  className="inline-flex items-center justify-center rounded-full border border-white/15 bg-white/[0.06] p-1.5 text-[#C9B8B0] hover:text-white transition-colors"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

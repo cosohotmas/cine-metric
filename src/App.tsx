@@ -77,6 +77,11 @@ import {
 } from "./components/KnowledgeGraphRagMap";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { resolveRecommendationMedia } from "./utils/resolveRecommendationItem";
+import heroTraumaImg from "./assets/images/mood_high_stakes_drama_1796883706512.jpg";
+import heroExhumaImg from "./assets/images/korean_cinema_screening_hero_1796883707024.jpg";
+import heroHarbinImg from "./assets/images/mood_thriller_rainy_seoul_1796883706027.jpg";
+import heroSeoulSpringImg from "./assets/images/poster_seoul_spring_1979_1796883847724.jpg";
+import heroBigCityImg from "./assets/images/poster_big_city_love_1796883850508.jpg";
 
 const STORAGE_KEYS = {
   watchLog: "cinemetric_watch_log_v2",
@@ -140,7 +145,7 @@ const MOOD_SWATCHES: Array<{
 
 const HERO_SCENES = [
   {
-    src: "/src/assets/images/mood_high_stakes_drama_1796883706512.jpg",
+    src: heroTraumaImg,
     youtubeId: "GsHTag-UMvY",
     startSec: 16,
     channelLabel: "Netflix Korea 공식",
@@ -150,7 +155,7 @@ const HERO_SCENES = [
     workTitle: "중증외상센터",
   },
   {
-    src: "/src/assets/images/korean_cinema_screening_hero_1796883707024.jpg",
+    src: heroExhumaImg,
     youtubeId: "PnLp7HaN1ao",
     startSec: 6,
     channelLabel: "4DX KOREA 공식",
@@ -160,7 +165,7 @@ const HERO_SCENES = [
     workTitle: "파묘",
   },
   {
-    src: "/src/assets/images/mood_thriller_rainy_seoul_1796883706027.jpg",
+    src: heroHarbinImg,
     youtubeId: "Zc3W3xNHXbw",
     startSec: 15,
     channelLabel: "CJ ENM Movie 공식",
@@ -170,7 +175,7 @@ const HERO_SCENES = [
     workTitle: "하얼빈",
   },
   {
-    src: "/src/assets/images/poster_seoul_spring_1979_1796883847724.jpg",
+    src: heroSeoulSpringImg,
     youtubeId: "YZTpiZS91BM",
     startSec: 12,
     channelLabel: "플러스엠 공식",
@@ -180,7 +185,7 @@ const HERO_SCENES = [
     workTitle: "서울의 봄",
   },
   {
-    src: "/src/assets/images/poster_big_city_love_1796883850508.jpg",
+    src: heroBigCityImg,
     youtubeId: "pFsIUVhahr8",
     startSec: 14,
     channelLabel: "플러스엠 공식",
