@@ -834,6 +834,7 @@ export default function App() {
         const { data } = await safeParseJsonResponse<{
           items?: MediaItem[];
           kobisTargetDate?: string | null;
+          ragStats?: RagStatsSummary;
         }>(res);
         if (res.ok && data && Array.isArray(data.items) && data.items.length > 0) {
           setLiveCatalogItems(data.items);
@@ -841,7 +842,11 @@ export default function App() {
             setKobisDate((prev) => prev ?? data.kobisTargetDate ?? null);
           }
         }
-        void fetchRagStats();
+        if (res.ok && data?.ragStats && typeof data.ragStats.totalWorks === "number") {
+          setRagStats(data.ragStats);
+        } else {
+          void fetchRagStats();
+        }
       } catch {
         // Keep local/KOBIS catalog available if network is offline
       }

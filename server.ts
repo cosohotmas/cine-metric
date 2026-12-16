@@ -1544,17 +1544,28 @@ export async function createApp(): Promise<express.Express> {
         return b.popularityIndex - a.popularityIndex;
       });
     const stats = ragEngine.getCorpusStats();
+    const nsmc = getNsmcProgressSummary();
+    const ragStatsPayload = {
+      ...stats,
+      tmdbConfigured: Boolean(getTmdbAuth()),
+      kobisConfigured: Boolean(process.env.KOBIS_API_KEY?.trim()),
+      nsmcTotal: nsmc.validation.totalCount,
+      nsmcTagged: nsmc.taggedCount,
+      nsmcWithAxes: nsmc.withAxesCount,
+      nsmcAxisCounts: nsmc.axisCounts,
+    };
     res.json({
       items: allWorks,
       totalWorks: stats.totalWorks,
       coreWorks: stats.coreWorks,
       kmdbWorks: stats.kmdbWorks,
-      tmdbConfigured: Boolean(getTmdbAuth()),
-      kobisConfigured: Boolean(process.env.KOBIS_API_KEY?.trim()),
+      tmdbConfigured: ragStatsPayload.tmdbConfigured,
+      kobisConfigured: ragStatsPayload.kobisConfigured,
       kobisTargetDate: kobisCache?.targetDate ?? null,
       syncedAt: tmdbCatalogCache?.syncedAt ?? kobisCache?.syncedAt ?? new Date().toISOString(),
       kstDate: getKstDateString(),
       cached: Boolean(!force && tmdbCatalogCache),
+      ragStats: ragStatsPayload,
     });
   });
 
@@ -1599,7 +1610,17 @@ export async function createApp(): Promise<express.Express> {
     });
   });
 
-  app.get("/api/rag/stats", (_req, res) => {
+  app.get("/api/rag/stats", async (_req, res) => {
+    if (!kobisCache || !tmdbCatalogCache) {
+      try {
+        await Promise.allSettled([
+          !kobisCache ? syncKobisDaily(false) : Promise.resolve(),
+          !tmdbCatalogCache ? syncTmdbLiveCatalog(false) : Promise.resolve(),
+        ]);
+      } catch {
+        // Non-fatal on cold start
+      }
+    }
     const nsmc = getNsmcProgressSummary();
     res.json({
       ...ragEngine.getCorpusStats(),
