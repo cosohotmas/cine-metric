@@ -6,7 +6,7 @@ Vercel 프로덕션 환경에서 모든 `/api/*` 요청을 Express 백엔드(`se
 
 | 파일 | 역할 |
 | :--- | :--- |
-| `index.ts` | `createApp()`(Express 앱 인스턴스)을 초기화해 재사용하고 Node `IncomingMessage`/`ServerResponse` 요청을 위임하는 Vercel Serverless Handler |
+| `index.mjs` | `npm run build` 시 `esbuild`가 `server/vercelHandler.ts`와 `server.ts`를 단일 ESM 번들로 출력하는 Vercel Serverless Handler |
 
 ## 동작 구조
 
@@ -14,7 +14,7 @@ Vercel 프로덕션 환경에서 모든 `/api/*` 요청을 Express 백엔드(`se
 Client Request (/api/netflix/top10 등)
    │
    ▼ vercel.json rewrite: /api/(.*) -> /api/index
-api/index.ts (Warm Instance 시 appPromise 재사용)
+api/index.mjs (esbuild 단일 ESM 번들 · Warm Instance 시 appPromise 재사용)
    │
    ▼ createApp() (process.env.VERCEL 감지)
 server.ts Express Router (/api/catalog/live, /api/agent/recommend, ...)
