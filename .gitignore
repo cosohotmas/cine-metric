@@ -8,4 +8,5 @@ coverage/
 .env*
 !.env.example
 .rag-cache/
+.gmp_cache/
 public/assets/aistudio/

@@ -14,6 +14,8 @@ import {
 import type { MediaItem, RagEvidenceRef, TasteAxes, WatchedEntry } from "../types/media";
 import { NATIONAL_AVG_AXES } from "../data/koreanCatalog";
 import { PosterImage } from "./PosterImage";
+import { NearbyTheaterLocator } from "./NearbyTheaterLocator";
+import { CommerceAndChannelSection } from "./CommerceAndChannelSection";
 
 interface DetailModalProps {
   item: MediaItem;
@@ -820,6 +822,12 @@ export const DetailModal: React.FC<DetailModalProps> = ({
                 )}
             </div>
           )}
+
+          {/* Original Book / Goods / OST / OTT Deep Links */}
+          <CommerceAndChannelSection item={item} />
+
+          {/* Nearby Cinema Map & Booking Deep Links */}
+          <NearbyTheaterLocator movieTitle={item.title} />
         </div>
       </div>
     </div>

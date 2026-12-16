@@ -17,6 +17,8 @@ import {
 import type { MediaItem, RagEvidenceRef, TasteAxes, WatchedEntry } from "../types/media";
 import { NATIONAL_AVG_AXES } from "../data/koreanCatalog";
 import { PosterImage } from "./PosterImage";
+import { NearbyTheaterLocator } from "./NearbyTheaterLocator";
+import { CommerceAndChannelSection } from "./CommerceAndChannelSection";
 
 interface MobileHologramZoomModalProps {
   item: MediaItem;
@@ -62,7 +64,7 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
   onDeepSearchReview,
 }) => {
   const uid = useId().replace(/:/g, "");
-  const [stageTab, setStageTab] = useState<"poster3d" | "radar" | "reviews">("poster3d");
+  const [stageTab, setStageTab] = useState<"poster3d" | "radar" | "reviews" | "theaters">("poster3d");
   const [draftRating, setDraftRating] = useState<number>(watchedEntry?.userRating ?? 4.5);
 
   // 3D Poster Volumetric Slab Rotation + Inertia Physics
@@ -282,12 +284,13 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
             </button>
           </div>
 
-          {/* 3-Way Stage Switcher */}
-          <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl border border-white/12 bg-[#140E1A] p-1 text-[11px]">
+          {/* 4-Way Stage Switcher */}
+          <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl border border-white/12 bg-[#140E1A] p-1 text-[11px]">
             {[
-              { id: "poster3d", label: "3D 입체 포스터" },
-              { id: "radar", label: "홀로그램 레이더" },
-              { id: "reviews", label: "리뷰 · 스펙" },
+              { id: "poster3d", label: "3D 포스터" },
+              { id: "radar", label: "홀로 레이더" },
+              { id: "reviews", label: "리뷰·스펙" },
+              { id: "theaters", label: "극장·굿즈" },
             ].map((tab) => {
               const active = stageTab === tab.id;
               return (
@@ -295,9 +298,9 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
                   key={tab.id}
                   type="button"
                   onClick={() =>
-                    setStageTab(tab.id as "poster3d" | "radar" | "reviews")
+                    setStageTab(tab.id as "poster3d" | "radar" | "reviews" | "theaters")
                   }
-                  className={`min-h-[34px] rounded-lg font-medium whitespace-nowrap transition-colors ${
+                  className={`min-h-[34px] rounded-lg font-medium whitespace-nowrap truncate px-1 transition-colors ${
                     active
                       ? "bg-gradient-to-r from-[#38BDF8] via-[#818CF8] to-[#E0647B] text-white font-semibold"
                       : "text-[#C9B8B0]"
@@ -564,13 +567,20 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
                     {item.verifiedAt ? ` · ${item.verifiedAt}` : ""}
                   </p>
                 )}
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setStageTab("theaters")}
+                    className="min-h-[36px] text-[11px] font-semibold text-[#34D399] hover:underline"
+                  >
+                    주변 영화관 · 굿즈 →
+                  </button>
                   <button
                     type="button"
                     onClick={() => setStageTab("reviews")}
                     className="min-h-[36px] text-[11px] font-semibold text-[#7DD3FC] hover:underline"
                   >
-                    전체 내용 · 리뷰 더보기 →
+                    전체 리뷰 →
                   </button>
                   <button
                     type="button"
@@ -991,6 +1001,14 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
                 <Sparkles className="h-3.5 w-3.5" />
                 세린 실시간 웹 리뷰 검색 분석
               </button>
+            </div>
+          )}
+
+          {/* STAGE 4: NEARBY CINEMA MAP, BOOKING & BOOK/GOODS AFFILIATE LINKS */}
+          {stageTab === "theaters" && (
+            <div className="space-y-3.5">
+              <NearbyTheaterLocator movieTitle={item.title} compact />
+              <CommerceAndChannelSection item={item} compact />
             </div>
           )}
         </div>

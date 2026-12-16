@@ -1,20 +1,55 @@
-# CineMetric — 국내 영화·OTT 시청률 AI 큐레이터 & 지식 그래프 RAG 스튜디오
+<div align="center">
 
-> KOBIS 일별 박스오피스 · Netflix 한국 공식 TOP 10 · TMDB 한국/OTT 메타데이터 · KMDb · NSMC 감성 데이터를 결합하고, **Hybrid RAG + Google Search Grounding + 3D WebGL 스튜디오**로 검증된 작품을 탐색·비교·기록하는 풀스택 미디어 인텔리전스 플랫폼
+# CineMetric
 
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-8.3-646CFF?style=flat-square&logo=vite&logoColor=white)
-![Three.js](https://img.shields.io/badge/Three.js-0.187-000000?style=flat-square&logo=threedotjs&logoColor=white)
-![Express](https://img.shields.io/badge/Express-4.21-000000?style=flat-square&logo=express&logoColor=white)
-![Firebase](https://img.shields.io/badge/Firebase-Auth%20%26%20Firestore-FFCA28?style=flat-square&logo=firebase&logoColor=black)
-![Vercel](https://img.shields.io/badge/Deploy-Vercel%20Ready-000000?style=flat-square&logo=vercel&logoColor=white)
+**국내 영화 · OTT 시청률 AI 큐레이터 & 지식 그래프 RAG 스튜디오**
+
+KOBIS 일별 박스오피스 · Netflix 한국 공식 TOP 10 · TMDB 메타데이터 · KMDb · NSMC 감성 데이터를 결합하고,  
+**Hybrid RAG + Google Search Grounding + 3D WebGL 스튜디오**로 검증된 작품을 탐색·비교·기록하는 풀스택 미디어 인텔리전스 플랫폼
+
+<p>
+  <a href="https://cine-metric-ruby.vercel.app/" target="_blank">
+    <img src="https://img.shields.io/badge/Live%20Service-cine--metric--ruby.vercel.app-E85D75?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Service" />
+  </a>
+  <a href="https://github.com/cosohotmas/cine-metric" target="_blank">
+    <img src="https://img.shields.io/badge/GitHub-cosohotmas%2Fcine--metric-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Repository" />
+  </a>
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Vite-8.3-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
+  <img src="https://img.shields.io/badge/Three.js-0.187-000000?style=flat-square&logo=threedotjs&logoColor=white" alt="Three.js" />
+  <img src="https://img.shields.io/badge/Express-4.21-000000?style=flat-square&logo=express&logoColor=white" alt="Express" />
+  <img src="https://img.shields.io/badge/Gemini-GenAI-4285F4?style=flat-square&logo=googlegemini&logoColor=white" alt="Gemini" />
+  <img src="https://img.shields.io/badge/Firebase-Auth%20%26%20Firestore-FFCA28?style=flat-square&logo=firebase&logoColor=black" alt="Firebase" />
+</p>
+
+</div>
+
+---
+
+## Live Preview
+
+- **Production URL**: [https://cine-metric-ruby.vercel.app/](https://cine-metric-ruby.vercel.app/)
+- **Source Repository**: [https://github.com/cosohotmas/cine-metric](https://github.com/cosohotmas/cine-metric)
+
+<p align="center">
+  <a href="https://cine-metric-ruby.vercel.app/" target="_blank">
+    <img src="./docs/images/hero-vr-studio.png" alt="CineMetric 360° VR Studio Live Screenshot" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <sub>▲ PC 360° 버추얼 LED 스튜디오 메인 히어로 화면 — KOBIS 실시간 동기화 배지, 오늘의 명장면 카드, AI 추천 · 지식 그래프 RAG · 차트 바로가기</sub>
+</p>
 
 ---
 
 ## 1. 한눈에 보는 아키텍처
 
-CineMetric은 단일 Express 백엔드(`server.ts`)가 로컬 개발(Vite 미들웨어 내장)과 **Vercel Serverless Function(`api/index.ts`)** 양쪽에서 동일하게 동작하도록 설계된 하이브리드 아키텍처입니다.
+CineMetric은 단일 Express 백엔드(`server.ts`)가 로컬 개발(Vite 미들웨어 통합)과 **Vercel Serverless Function(`api/index.mjs` → `dist-api/index.mjs`)** 양쪽에서 동일하게 동작하도록 설계된 하이브리드 아키텍처입니다.
 
 ```text
 [Client: React 19 + Vite 8 + Three.js + Tailwind v4]
@@ -24,12 +59,13 @@ CineMetric은 단일 Express 백엔드(`server.ts`)가 로컬 개발(Vite 미들
          │
          ├── Firebase Auth (Google) & Cloud Firestore (/users/{uid}/watched, ragWorks, dailySnapshots)
          │
-         ▼ /api/* (Local Express :3000  |  Vercel Rewrite -> api/index.ts)
+         ▼ /api/* (Local Express :3000  |  Vercel Rewrite -> api/index.mjs -> dist-api/index.mjs)
 [Server: Express API + Hybrid RAG Engine]
   ├── server/ragEngine.ts        # 한국어 바이그램 역색인 + Gemini 임베딩 하이브리드 검색
   ├── server/netflixTop10.ts     # Netflix Tudum 한국 공식 주간 TOP 10 (영화·시리즈)
   ├── server/kmdbStreamParser.ts # KMDb 스트리밍 JSON/NDJSON 대용량 인덱서
   ├── server/nsmcTagger.ts       # NSMC 리뷰 6축 감성 배치 태거
+  ├── server/vercelHandler.ts    # Vercel Serverless 요청/응답 라이프사이클 어댑터
   └── External APIs              # KOBIS · TMDB · Gemini (@google/genai) · Google Drive · TVMaze
 ```
 
@@ -63,10 +99,10 @@ CineMetric은 UI와 문서에서 실시간 외부 API 데이터와 내부 큐레
 
 ```text
 .
-├── api/                         # Vercel Serverless Function 어댑터 (README.md)
-├── docs/                        # 서비스 기획서, 기술 명세서(spec.md), 모바일 기획서
+├── api/                         # Vercel Serverless 정적 ESM 진입점 (index.mjs, README.md)
+├── docs/                        # 서비스 기획서, 기술 명세서(spec.md), 모바일 기획서, 스크린샷(images/)
 ├── public/                      # 정적 에셋 (아바타·샘플 코퍼스 등)
-├── server/                      # RAG 엔진, Netflix Tudum, KMDb 파서, NSMC 태거 (README.md)
+├── server/                      # RAG 엔진, Netflix Tudum, KMDb 파서, NSMC 태거, Vercel 핸들러 (README.md)
 ├── src/
 │   ├── components/              # PC 3D 스튜디오, 모바일 VR, 차트, 지식 그래프 UI (README.md)
 │   ├── data/                    # 정적 카탈로그 및 20년 한국 영화·OTT 아카이브 (README.md)
@@ -91,9 +127,9 @@ CineMetric은 UI와 문서에서 실시간 외부 API 데이터와 내부 큐레
 | 문서 | 대상 독자 | 설명 |
 | :--- | :--- | :--- |
 | [`docs/기획서.md`](./docs/%EA%B8%B0%ED%9A%8D%EC%84%9C.md) | PM · 디자이너 · 개발자 | 서비스 전체 기획서 (비전, IA, 기능 사양, 데이터 사실 원칙, KPI, 로드맵) |
-| [`docs/spec.md`](./docs/spec.md) | 백엔드 · 프론트엔드 · 인프라 | 기술 명세서 (시스템 아키텍처, API 18개 스펙, RAG 알고리즘, DB/보안, Vercel 런타임) |
+| [`docs/spec.md`](./docs/spec.md) | 백엔드 · 프론트엔드 · 인프라 | 기술 명세서 (시스템 아키텍처, API 스펙, RAG 알고리즘, DB/보안, Vercel 런타임) |
 | [`docs/모바일 기획서.md`](./docs/%EB%AA%A8%EB%B0%94%EC%9D%BC%20%EA%B8%B0%ED%9A%8D%EC%84%9C.md) | UX · 모바일/3D 개발자 | 모바일 VR · 3D 홀로그램 스페이스 상세 UX/인터랙션 기획서 |
-| [`security_spec.md`](./security_spec.md) | 보안 · 백엔드 | Firestore 보안 불변식 및 적대적 페이로드 12종 차단 기준 |
+| [`security_spec.md`](./security_spec.md) | 보안 · 백엔드 | Firestore 보안 불변식 및 적대적 페이로드 차단 기준 |
 | [`AGENTS.md`](./AGENTS.md) | 개발자 · AI 에이전트 | 저장소 작업 규율, 보안 감사 내역, WebGL/UI 제약 규칙 |
 
 ---
@@ -119,19 +155,20 @@ npm run dev
 ### 배포 전 필수 검증 게이트
 ```bash
 npm run lint     # TypeScript 정적 타입 검사 (tsc --noEmit)
-npm run build    # Vite 프로덕션 클라이언트 번들 생성 (dist/)
+npm run build    # Vite 클라이언트(dist/) + esbuild API 서버리스 번들(dist-api/index.mjs) 생성
 ```
 
 ---
 
 ## 7. Vercel 배포 가이드
 
-저장소 루트에 [`vercel.json`](./vercel.json)과 [`api/index.ts`](./api/index.ts)가 사전 구성되어 있어 GitHub 연동 후 바로 Vercel에 배포할 수 있습니다.
+저장소 루트에 [`vercel.json`](./vercel.json), [`api/index.mjs`](./api/index.mjs), [`server/vercelHandler.ts`](./server/vercelHandler.ts)가 사전 구성되어 있어 GitHub 연동 후 바로 Vercel에 배포할 수 있습니다.
 
 ### 1) Vercel 프로젝트 설정
-- **Framework Preset**: Vite (또는 Other + 아래 루트 설정 자동 인식)
-- **Build Command**: `npm run build` (`vercel.json` 반영됨)
-- **Output Directory**: `dist` (`vercel.json` 반영됨)
+- **Live Demo**: [`https://cine-metric-ruby.vercel.app/`](https://cine-metric-ruby.vercel.app/)
+- **Framework Preset**: Vite (또는 Other + 루트 `vercel.json` 자동 인식)
+- **Build Command**: `npm run build` (`vite build` + `esbuild`로 `dist-api/index.mjs` 생성)
+- **Output Directory**: `dist`
 - **Node.js Version**: `22.x` 권장
 
 ### 2) Vercel Environment Variables (필수/선택)
@@ -140,12 +177,12 @@ npm run build    # Vite 프로덕션 클라이언트 번들 생성 (dist/)
 | `GEMINI_API_KEY` | **필수** | AI 추천, 리뷰 웹 검색, 페르소나 진단, TTS, 벡터 임베딩 |
 | `TMDB_API_KEY` | **권장** | 실시간 한국/OTT 신작, Netflix TOP 10 매칭, KR watch/providers |
 | `KOBIS_API_KEY` | **권장** | KOBIS 일별 박스오피스 공식 순위·관객수 동기화 |
-| `APP_URL` | 선택 | 배포된 Vercel 서비스 URL (예: `https://cinemetric.vercel.app`) |
+| `APP_URL` | 선택 | 배포된 Vercel 서비스 URL (예: `https://cine-metric-ruby.vercel.app`) |
 
-> ⚠️ `GEMINI_API_KEY`, `TMDB_API_KEY`, `KOBIS_API_KEY`는 절대 `VITE_` 접두사를 붙이지 마세요. 모든 키는 서버리스 함수(`api/index.ts` → `server.ts`) 내부에서만 참조됩니다.
+> ⚠️ `GEMINI_API_KEY`, `TMDB_API_KEY`, `KOBIS_API_KEY`는 절대 `VITE_` 접두사를 붙이지 마세요. 모든 키는 서버리스 함수(`api/index.mjs` → `dist-api/index.mjs`) 내부에서만 참조됩니다.
 
 ### 3) 배포 후 체크리스트
-1. **Firebase Authorized Domains 등록**: Firebase Console → Authentication → Settings → Authorized domains에 Vercel 배포 도메인(`*.vercel.app` 및 커스텀 도메인)을 추가해야 Google 로그인이 동작합니다.
+1. **Firebase Authorized Domains 등록**: Firebase Console → Authentication → Settings → Authorized domains에 배포 도메인(`cine-metric-ruby.vercel.app` 등)을 추가해야 Google 로그인이 동작합니다.
 2. **Firestore Rules 배포 확인**: `firestore.rules`가 최신 상태인지 확인합니다.
-3. **헬스 및 실시간 API 점검**: 배포 완료 후 `/api/health`, `/api/kobis/daily`, `/api/netflix/top10`, `/api/catalog/live`가 `200 OK`를 반환하는지 확인합니다.
+3. **헬스 및 실시간 API 점검**: 배포 완료 후 `/api/health`, `/api/kobis/daily`, `/api/netflix/top10`, `/api/catalog/live`, `/api/rag/stats`가 `200 OK`를 반환하는지 확인합니다.
 4. **서버리스 환경 참고**: Vercel 환경(`process.env.VERCEL=1`)에서는 `.rag-cache` 영속 파일 대신 요청 라이프사이클과 `/tmp/.rag-cache` 임시 캐시를 사용하며, 상시 `setInterval` 백그라운드 동기화 대신 요청 시점 TTL 캐시로 갱신됩니다.

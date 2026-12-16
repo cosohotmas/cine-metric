@@ -699,6 +699,14 @@ export default function App() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener("gmp-quota-exceeded", onQuotaExceeded);
+    return () => window.removeEventListener("gmp-quota-exceeded", onQuotaExceeded);
+  }, []);
+
   useEffect(() => {
     const unsubscribe = subscribeAuthState(async (user) => {
       setAuthUser(user);
@@ -2855,6 +2863,30 @@ export default function App() {
         viewMode === "scroll" ? "bg-[#FBF7F2] text-[#2E2320]" : "bg-[#110C0F] text-[#FAF3EE]"
       }`}
     >
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm flex items-center justify-center gap-3">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{" "}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{" "}
+            for instructions to update your account.
+          </span>
+          <button
+            type="button"
+            onClick={() => setMapsQuotaExceeded(false)}
+            aria-label="배너 닫기"
+            className="text-amber-800 hover:text-amber-950 font-semibold shrink-0"
+          >
+            닫기
+          </button>
+        </div>
+      )}
       {viewMode === "mobile" ? (
         <ErrorBoundary
           theme="studio"
