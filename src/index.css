@@ -375,6 +375,120 @@
   border-bottom-right-radius: 6px;
 }
 
+/* Mobile Theater & Goods Dynamic Animations (GPU-composited) */
+@keyframes cinemaShimmerSweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  58% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cinemaPinBounce {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(-3px) scale(1.06);
+  }
+  55% {
+    transform: translateY(0.5px) scale(0.98);
+  }
+}
+
+@keyframes cinemaBeaconRing {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.85;
+  }
+  75%, 100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+
+@keyframes cinemaStageEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cinemaStaggerUp {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cinemaTabPulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.32), inset 0 0 0 1px rgba(52, 211, 153, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 16px 2px rgba(56, 189, 248, 0.36), inset 0 0 0 1px rgba(125, 211, 252, 0.72);
+  }
+}
+
+.cinema-cta-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.cinema-cta-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 44%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: cinemaShimmerSweep 3.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.cinema-pin-bounce {
+  animation: cinemaPinBounce 2.2s ease-in-out infinite;
+}
+
+.cinema-beacon-ring {
+  animation: cinemaBeaconRing 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.cinema-stage-enter {
+  animation: cinemaStageEnter 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cinema-stagger-item {
+  animation: cinemaStaggerUp 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--stagger-idx, 0) * 55ms);
+}
+
+.cinema-tab-glow {
+  animation: cinemaTabPulseGlow 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-kinetic-float,
   .animate-kinetic-rise,
@@ -389,7 +503,13 @@
   .animate-radar-laser-scan,
   .animate-radar-sweep,
   .animate-radar-pulse-ring,
-  .animate-holo-zoom-in {
+  .animate-holo-zoom-in,
+  .cinema-cta-shimmer::after,
+  .cinema-pin-bounce,
+  .cinema-beacon-ring,
+  .cinema-stage-enter,
+  .cinema-stagger-item,
+  .cinema-tab-glow {
     animation: none !important;
   }
   .holo-panel,

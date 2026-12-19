@@ -486,12 +486,18 @@ export const NearbyTheaterLocator: React.FC<NearbyTheaterLocatorProps> = ({
             type="button"
             onClick={handleRequestMyLocation}
             disabled={isLocating}
-            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full bg-[#38BDF8] px-3.5 py-1.5 text-xs font-bold text-[#071018] hover:brightness-110 transition-all whitespace-nowrap disabled:opacity-60"
+            className="cinema-cta-shimmer min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#34D399] to-[#38BDF8] px-4 py-2 text-xs font-bold text-[#051316] shadow-[0_6px_18px_rgba(56,189,248,0.28)] hover:brightness-110 active:scale-95 transition-all whitespace-nowrap disabled:opacity-60"
           >
             {isLocating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Navigation className="h-3.5 w-3.5" />
+              <span className="relative inline-flex h-3.5 w-3.5 items-center justify-center">
+                <span
+                  aria-hidden="true"
+                  className="cinema-beacon-ring absolute inset-0 rounded-full bg-[#051316]/35"
+                />
+                <Navigation className="relative h-3.5 w-3.5" />
+              </span>
             )}
             내 현재 위치로 찾기
           </button>
@@ -745,19 +751,20 @@ export const NearbyTheaterLocator: React.FC<NearbyTheaterLocatorProps> = ({
       )}
 
       {/* Official Korean Cinema Booking Deep Links Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-white/10">
-        {bookingLinks.map((brand) => (
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-white/10">
+        {bookingLinks.map((brand, idx) => (
           <a
             key={brand.id}
             href={brand.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="group flex items-center justify-between gap-2 rounded-xl border border-white/12 bg-white/[0.03] px-3 py-2.5 text-left hover:border-[#38BDF8]/55 hover:bg-white/[0.06] transition-colors"
+            style={{ "--stagger-idx": idx } as React.CSSProperties}
+            className="cinema-stagger-item group min-h-[54px] flex items-center justify-between gap-2 rounded-xl border border-white/14 bg-gradient-to-br from-white/[0.05] to-white/[0.02] px-3 py-2.5 text-left hover:border-[#38BDF8]/65 hover:bg-white/[0.08] active:scale-[0.98] transition-all"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                 <Ticket
-                  className="h-3.5 w-3.5 shrink-0"
+                  className="h-3.5 w-3.5 shrink-0 transition-transform group-hover:scale-110"
                   style={{ color: brand.accentColor }}
                 />
                 <span className="truncate">{brand.name}</span>
@@ -766,7 +773,7 @@ export const NearbyTheaterLocator: React.FC<NearbyTheaterLocatorProps> = ({
                 {brand.tagline}
               </div>
             </div>
-            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA6BD] group-hover:text-[#7DD3FC]" />
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA6BD] group-hover:text-[#7DD3FC] transition-transform group-hover:translate-x-0.5" />
           </a>
         ))}
       </div>

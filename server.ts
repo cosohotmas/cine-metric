@@ -15,6 +15,12 @@ import {
   loadNsmcDatasetAndValidate,
   tagNsmcBatches,
 } from "./server/nsmcTagger";
+import {
+  buildHeroScenesFromKobis,
+  getHeroScenesState,
+  saveHeroScenes,
+  timingSafeBearerCheck,
+} from "./server/heroSync";
 import type { GenreOption, MediaItem, PlatformName, RagEvidenceRef } from "./src/types/media";
 
 const __filename =
@@ -701,6 +707,10 @@ async function syncKobisDaily(force = false) {
       items,
     };
     kobisCache = snapshot;
+    const heroScenes = buildHeroScenesFromKobis(items, targetDate);
+    if (heroScenes.length > 0) {
+      saveHeroScenes(heroScenes, targetDate, snapshot.syncedAt, "kobis_live");
+    }
     return snapshot;
   };
 
@@ -1554,6 +1564,8 @@ export async function createApp(): Promise<express.Express> {
       nsmcWithAxes: nsmc.withAxesCount,
       nsmcAxisCounts: nsmc.axisCounts,
     };
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
     res.json({
       items: allWorks,
       totalWorks: stats.totalWorks,
@@ -1562,6 +1574,7 @@ export async function createApp(): Promise<express.Express> {
       tmdbConfigured: ragStatsPayload.tmdbConfigured,
       kobisConfigured: ragStatsPayload.kobisConfigured,
       kobisTargetDate: kobisCache?.targetDate ?? null,
+      kobisSyncedAt: kobisCache?.syncedAt ?? null,
       syncedAt: tmdbCatalogCache?.syncedAt ?? kobisCache?.syncedAt ?? new Date().toISOString(),
       kstDate: getKstDateString(),
       cached: Boolean(!force && tmdbCatalogCache),
@@ -1941,11 +1954,96 @@ export async function createApp(): Promise<express.Express> {
     }
   });
 
+  // Hero scenes ordered by live KOBIS daily box office rankings
+  app.get("/api/hero/scenes", async (_req, res) => {
+    try {
+      let state = getHeroScenesState();
+      if (state.scenes.length === 0) {
+        const synced = await syncKobisDaily(false);
+        const built = buildHeroScenesFromKobis(synced.items as MediaItem[], synced.targetDate);
+        if (built.length > 0) {
+          state = saveHeroScenes(built, synced.targetDate, synced.syncedAt, "kobis_live");
+        }
+      }
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.json(state);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.status(503).json({
+        scenes: [],
+        targetDate: null,
+        syncedAt: null,
+        source: "empty",
+        error: msg,
+      });
+    }
+  });
+
+  // Automated Cron Endpoint: sync KOBIS box office and reorder Hero TOP 5
+  const handleHeroCronSync = async (req: express.Request, res: express.Response) => {
+    const cronSecret = process.env.CRON_SECRET?.trim();
+    const authHeader = req.header("authorization");
+    if (cronSecret) {
+      if (!timingSafeBearerCheck(authHeader, cronSecret)) {
+        res.status(401).json({ ok: false, error: "Unauthorized cron request" });
+        return;
+      }
+    } else if (process.env.VERCEL) {
+      const isVercelCron = req.header("x-vercel-cron") === "1";
+      if (!isVercelCron) {
+        res.status(401).json({
+          ok: false,
+          error: "CRON_SECRET is required for non-Vercel cron triggers in production",
+        });
+        return;
+      }
+    } else {
+      const ip = req.ip || req.socket.remoteAddress || "";
+      const isLoopback =
+        ip === "127.0.0.1" ||
+        ip === "::1" ||
+        ip === "::ffff:127.0.0.1" ||
+        ip.includes("127.0.0.1");
+      if (!isLoopback) {
+        res.status(401).json({
+          ok: false,
+          error: "Set CRON_SECRET to invoke /api/cron/hero-sync from non-loopback hosts",
+        });
+        return;
+      }
+    }
+
+    try {
+      const synced = await syncKobisDaily(true);
+      const built = buildHeroScenesFromKobis(synced.items as MediaItem[], synced.targetDate);
+      const saved = saveHeroScenes(built, synced.targetDate, synced.syncedAt, "kobis_cron");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.json({
+        ok: true,
+        targetDate: saved.targetDate,
+        syncedAt: saved.syncedAt,
+        count: saved.scenes.length,
+        topTitles: saved.scenes.map((s) => `${s.rank}위 ${s.workTitle}`),
+        scenes: saved.scenes,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      res.status(502).json({ ok: false, error: `히어로 박스오피스 동기화 실패: ${msg}` });
+    }
+  };
+  app.get("/api/cron/hero-sync", handleHeroCronSync);
+  app.post("/api/cron/hero-sync", handleHeroCronSync);
+
   // Live KOBIS Daily Box Office TOP 10 endpoint (auto-synced daily + supports ?force=1)
   app.get("/api/kobis/daily", async (req, res) => {
     try {
       const force = req.query.force === "1" || req.query.force === "true";
       const synced = await syncKobisDaily(force);
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
       res.json({
         targetDate: synced.targetDate,
         kstDate: synced.kstDate,
@@ -1956,6 +2054,7 @@ export async function createApp(): Promise<express.Express> {
       });
     } catch (err) {
       if (kobisCache) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
         res.json({
           targetDate: kobisCache.targetDate,
           kstDate: kobisCache.kstDate,

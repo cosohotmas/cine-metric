@@ -10,7 +10,8 @@
     "build:api": "esbuild server/vercelHandler.ts --bundle --platform=node --target=node20 --format=esm --packages=external --outfile=dist-api/index.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-api server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "cron:hero": "tsx scripts/sync-hero-boxoffice.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

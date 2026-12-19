@@ -65,6 +65,7 @@ CineMetric은 단일 Express 백엔드(`server.ts`)가 로컬 개발(Vite 미들
   ├── server/netflixTop10.ts     # Netflix Tudum 한국 공식 주간 TOP 10 (영화·시리즈)
   ├── server/kmdbStreamParser.ts # KMDb 스트리밍 JSON/NDJSON 대용량 인덱서
   ├── server/nsmcTagger.ts       # NSMC 리뷰 6축 감성 배치 태거
+  ├── server/heroSync.ts         # KOBIS 박스오피스 TOP 5 히어로 동기화 · CRON 인증
   ├── server/vercelHandler.ts    # Vercel Serverless 요청/응답 라이프사이클 어댑터
   └── External APIs              # KOBIS · TMDB · Gemini (@google/genai) · Google Drive · TVMaze
 ```
@@ -100,9 +101,10 @@ CineMetric은 UI와 문서에서 실시간 외부 API 데이터와 내부 큐레
 ```text
 .
 ├── api/                         # Vercel Serverless 정적 ESM 진입점 (index.mjs, README.md)
-├── docs/                        # 서비스 기획서, 기술 명세서(spec.md), 모바일 기획서, 스크린샷(images/)
+├── docs/                        # 기획서, spec.md, 모바일 기획서, hero-cron-and-updates.md, images/
 ├── public/                      # 정적 에셋 (아바타·샘플 코퍼스 등)
-├── server/                      # RAG 엔진, Netflix Tudum, KMDb 파서, NSMC 태거, Vercel 핸들러 (README.md)
+├── scripts/                     # 크론·운영 CLI 스크립트 (sync-hero-boxoffice.ts)
+├── server/                      # RAG 엔진, Netflix Tudum, KMDb 파서, NSMC 태거, Hero 크론, Vercel 핸들러
 ├── src/
 │   ├── components/              # PC 3D 스튜디오, 모바일 VR, 차트, 지식 그래프 UI (README.md)
 │   ├── data/                    # 정적 카탈로그 및 20년 한국 영화·OTT 아카이브 (README.md)
@@ -129,6 +131,7 @@ CineMetric은 UI와 문서에서 실시간 외부 API 데이터와 내부 큐레
 | [`docs/기획서.md`](./docs/%EA%B8%B0%ED%9A%8D%EC%84%9C.md) | PM · 디자이너 · 개발자 | 서비스 전체 기획서 (비전, IA, 기능 사양, 데이터 사실 원칙, KPI, 로드맵) |
 | [`docs/spec.md`](./docs/spec.md) | 백엔드 · 프론트엔드 · 인프라 | 기술 명세서 (시스템 아키텍처, API 스펙, RAG 알고리즘, DB/보안, Vercel 런타임) |
 | [`docs/모바일 기획서.md`](./docs/%EB%AA%A8%EB%B0%94%EC%9D%BC%20%EA%B8%B0%ED%9A%8D%EC%84%9C.md) | UX · 모바일/3D 개발자 | 모바일 VR · 3D 홀로그램 스페이스 상세 UX/인터랙션 기획서 |
+| [`docs/hero-cron-and-updates.md`](./docs/hero-cron-and-updates.md) | 백엔드 · 프론트엔드 · 운영 | KOBIS 날짜 동기화, 모바일 극장/굿즈 애니메이션, 박스오피스 히어로 크론 가이드 |
 | [`security_spec.md`](./security_spec.md) | 보안 · 백엔드 | Firestore 보안 불변식 및 적대적 페이로드 차단 기준 |
 | [`AGENTS.md`](./AGENTS.md) | 개발자 · AI 에이전트 | 저장소 작업 규율, 보안 감사 내역, WebGL/UI 제약 규칙 |
 
@@ -177,12 +180,13 @@ npm run build    # Vite 클라이언트(dist/) + esbuild API 서버리스 번들
 | `GEMINI_API_KEY` | **필수** | AI 추천, 리뷰 웹 검색, 페르소나 진단, TTS, 벡터 임베딩 |
 | `TMDB_API_KEY` | **권장** | 실시간 한국/OTT 신작, Netflix TOP 10 매칭, KR watch/providers |
 | `KOBIS_API_KEY` | **권장** | KOBIS 일별 박스오피스 공식 순위·관객수 동기화 |
+| `CRON_SECRET` | **권장** | `/api/cron/hero-sync` Bearer 인증 토큰 (Vercel Cron 자동 전송) |
 | `APP_URL` | 선택 | 배포된 Vercel 서비스 URL (예: `https://cine-metric-ruby.vercel.app`) |
 
-> ⚠️ `GEMINI_API_KEY`, `TMDB_API_KEY`, `KOBIS_API_KEY`는 절대 `VITE_` 접두사를 붙이지 마세요. 모든 키는 서버리스 함수(`api/index.mjs` → `dist-api/index.mjs`) 내부에서만 참조됩니다.
+> ⚠️ `GEMINI_API_KEY`, `TMDB_API_KEY`, `KOBIS_API_KEY`, `CRON_SECRET`는 절대 `VITE_` 접두사를 붙이지 마세요. 모든 키는 서버리스 함수(`api/index.mjs` → `dist-api/index.mjs`) 내부에서만 참조됩니다.
 
 ### 3) 배포 후 체크리스트
 1. **Firebase Authorized Domains 등록**: Firebase Console → Authentication → Settings → Authorized domains에 배포 도메인(`cine-metric-ruby.vercel.app` 등)을 추가해야 Google 로그인이 동작합니다.
 2. **Firestore Rules 배포 확인**: `firestore.rules`가 최신 상태인지 확인합니다.
-3. **헬스 및 실시간 API 점검**: 배포 완료 후 `/api/health`, `/api/kobis/daily`, `/api/netflix/top10`, `/api/catalog/live`, `/api/rag/stats`가 `200 OK`를 반환하는지 확인합니다.
-4. **서버리스 환경 참고**: Vercel 환경(`process.env.VERCEL=1`)에서는 `.rag-cache` 영속 파일 대신 요청 라이프사이클과 `/tmp/.rag-cache` 임시 캐시를 사용하며, 상시 `setInterval` 백그라운드 동기화 대신 요청 시점 TTL 캐시로 갱신됩니다.
+3. **헬스 및 실시간 API 점검**: 배포 완료 후 `/api/health`, `/api/kobis/daily`, `/api/hero/scenes`, `/api/netflix/top10`, `/api/catalog/live`, `/api/rag/stats`가 `200 OK`를 반환하는지 확인합니다.
+4. **서버리스 환경 참고**: Vercel 환경(`process.env.VERCEL=1`)에서는 `.rag-cache` 영속 파일 대신 요청 라이프사이클과 `/tmp/.rag-cache` 임시 캐시를 사용하며, 상시 `setInterval` 백그라운드 동기화 대신 `vercel.json` Cron(`0 0 * * *`, 09:00 KST) 및 요청 시점 TTL 캐시로 갱신됩니다.

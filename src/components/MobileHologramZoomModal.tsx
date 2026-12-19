@@ -2,13 +2,16 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
+  ChevronRight,
   ExternalLink,
   FlipHorizontal2,
+  MapPin,
   Pause,
   Play,
   Plus,
   Radar,
   RotateCw,
+  ShoppingBag,
   Sparkles,
   Star,
   ThumbsUp,
@@ -293,6 +296,7 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
               { id: "theaters", label: "극장·굿즈" },
             ].map((tab) => {
               const active = stageTab === tab.id;
+              const isTheaterTab = tab.id === "theaters";
               return (
                 <button
                   key={tab.id}
@@ -300,13 +304,32 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
                   onClick={() =>
                     setStageTab(tab.id as "poster3d" | "radar" | "reviews" | "theaters")
                   }
-                  className={`min-h-[34px] rounded-lg font-medium whitespace-nowrap truncate px-1 transition-colors ${
+                  className={`relative min-h-[38px] rounded-lg font-medium whitespace-nowrap px-1 transition-all flex items-center justify-center gap-1 active:scale-95 ${
                     active
-                      ? "bg-gradient-to-r from-[#38BDF8] via-[#818CF8] to-[#E0647B] text-white font-semibold"
-                      : "text-[#C9B8B0]"
+                      ? isTheaterTab
+                        ? "bg-gradient-to-r from-[#10B981] via-[#06B6D4] to-[#F09472] text-[#051014] font-bold shadow-[0_0_16px_rgba(16,185,129,0.45)]"
+                        : "bg-gradient-to-r from-[#38BDF8] via-[#818CF8] to-[#E0647B] text-white font-semibold"
+                      : isTheaterTab
+                        ? "cinema-tab-glow bg-[#0E2422]/90 text-[#6EE7B7] font-semibold"
+                        : "text-[#C9B8B0]"
                   }`}
                 >
-                  {tab.label}
+                  {isTheaterTab && (
+                    <span className="relative inline-flex h-3 w-3 shrink-0 items-center justify-center">
+                      {!active && (
+                        <span
+                          aria-hidden="true"
+                          className="cinema-beacon-ring absolute inline-flex h-full w-full rounded-full bg-[#34D399]"
+                        />
+                      )}
+                      <MapPin
+                        className={`relative h-3 w-3 ${
+                          active ? "text-[#051014]" : "text-[#34D399] cinema-pin-bounce"
+                        }`}
+                      />
+                    </span>
+                  )}
+                  <span className="truncate">{tab.label}</span>
                 </button>
               );
             })}
@@ -567,32 +590,56 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
                     {item.verifiedAt ? ` · ${item.verifiedAt}` : ""}
                   </p>
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
+                <div className="space-y-2.5 pt-2 border-t border-white/10">
+                  {/* Eye-catching Animated Mobile Theater & Goods CTA */}
                   <button
                     type="button"
                     onClick={() => setStageTab("theaters")}
-                    className="min-h-[36px] text-[11px] font-semibold text-[#34D399] hover:underline"
+                    className="cinema-cta-shimmer group relative w-full min-h-[56px] flex items-center justify-between gap-3 rounded-2xl border border-[#34D399]/65 bg-gradient-to-r from-[#0F2E28] via-[#0E2836] to-[#2B1B24] px-3.5 py-2.5 text-left shadow-[0_10px_28px_rgba(16,185,129,0.22)] active:scale-[0.98] transition-transform"
                   >
-                    주변 영화관 · 굿즈 →
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#34D399] to-[#38BDF8] text-[#051316] shadow-[0_0_16px_rgba(52,211,153,0.45)]">
+                        <span
+                          aria-hidden="true"
+                          className="cinema-beacon-ring absolute inset-0 rounded-xl border border-[#6EE7B7]"
+                        />
+                        <MapPin className="cinema-pin-bounce relative h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[13px] font-bold text-white leading-tight">
+                          <span className="truncate">주변 영화관 · 원작 굿즈</span>
+                          <ShoppingBag className="h-3.5 w-3.5 shrink-0 text-[#F5C0A9]" />
+                        </div>
+                        <div className="mt-0.5 text-[10.5px] text-[#A7F3D0] truncate">
+                          반경 5km 지도 · CGV/롯데/메가박스 · 도서/OST
+                        </div>
+                      </div>
+                    </div>
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-[#6EE7B7] transition-transform group-hover:translate-x-0.5">
+                      <ChevronRight className="h-4 w-4" />
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setStageTab("reviews")}
-                    className="min-h-[36px] text-[11px] font-semibold text-[#7DD3FC] hover:underline"
-                  >
-                    전체 리뷰 →
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onDeepSearchReview(item.title);
-                    }}
-                    className="min-h-[36px] inline-flex items-center gap-1 rounded-full border border-[#F09472]/45 bg-[#F09472]/15 px-3 text-[11px] font-semibold text-[#F5A88C]"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    실시간 리뷰 검색
-                  </button>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStageTab("reviews")}
+                      className="min-h-[40px] inline-flex items-center text-xs font-semibold text-[#7DD3FC] hover:underline px-1"
+                    >
+                      전체 리뷰 · 스펙 보기 →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onDeepSearchReview(item.title);
+                      }}
+                      className="min-h-[40px] inline-flex items-center gap-1 rounded-full border border-[#F09472]/50 bg-[#F09472]/15 px-3.5 text-[11px] font-semibold text-[#F5A88C] active:scale-95 transition-transform"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      실시간 리뷰 검색
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -992,11 +1039,23 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
 
               <button
                 type="button"
+                onClick={() => setStageTab("theaters")}
+                className="cinema-cta-shimmer w-full min-h-[48px] inline-flex items-center justify-between gap-2 rounded-2xl border border-[#34D399]/55 bg-gradient-to-r from-[#0F2E28] via-[#0E2836] to-[#2B1B24] px-4 py-2.5 text-xs font-bold text-[#A7F3D0] active:scale-[0.98] transition-transform"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <MapPin className="cinema-pin-bounce h-4 w-4 text-[#34D399]" />
+                  주변 영화관 찾기 · 원작 도서/굿즈 보기
+                </span>
+                <ChevronRight className="h-4 w-4 text-[#6EE7B7]" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   onClose();
                   onDeepSearchReview(item.title);
                 }}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#E0647B] to-[#F09472] px-4 py-2.5 text-xs font-bold text-white"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-[#E0647B] to-[#F09472] px-4 py-2.5 text-xs font-bold text-white active:scale-[0.98] transition-transform"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 세린 실시간 웹 리뷰 검색 분석
@@ -1006,7 +1065,7 @@ export const MobileHologramZoomModal: React.FC<MobileHologramZoomModalProps> = (
 
           {/* STAGE 4: NEARBY CINEMA MAP, BOOKING & BOOK/GOODS AFFILIATE LINKS */}
           {stageTab === "theaters" && (
-            <div className="space-y-3.5">
+            <div className="cinema-stage-enter space-y-3.5">
               <NearbyTheaterLocator movieTitle={item.title} compact />
               <CommerceAndChannelSection item={item} compact />
             </div>

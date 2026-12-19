@@ -61,15 +61,19 @@ import curatorNaturalYouthfulSrc from "../assets/images/curator_natural_youthful
 
 export type MobileTab = "curator" | "charts" | "analytics" | "journal";
 
-interface HeroScene {
+export interface HeroScene {
+  rank?: number;
   src: string;
-  youtubeId: string;
-  startSec: number;
+  youtubeId?: string;
+  startSec?: number;
   channelLabel: string;
   title: string;
   tag: string;
   quote: string;
   workTitle: string;
+  targetDate?: string;
+  audiCnt?: number;
+  rankDelta?: number;
 }
 
 interface MobileShellProps {
@@ -82,6 +86,7 @@ interface MobileShellProps {
   onGoogleSignOut: () => void;
 
   kobisDate: string | null;
+  kobisSyncedAt?: string | null;
   kobisLoading: boolean;
   onSyncKobis: () => void;
 
@@ -187,6 +192,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   onGoogleSignIn,
   onGoogleSignOut,
   kobisDate,
+  kobisSyncedAt,
   kobisLoading,
   onSyncKobis,
   heroScenes,
@@ -422,9 +428,34 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             >
               CineMetric
             </button>
-            <span className="font-mono-tabular text-[10px] font-medium text-[#7DD3FC] truncate">
-              {kobisDate ? `KOBIS ${kobisDate}` : "VR 모바일"}
-            </span>
+            <div className="min-w-0 flex flex-col leading-tight">
+              <span
+                className="font-mono-tabular text-[10px] font-semibold text-[#7DD3FC] truncate"
+                title={
+                  kobisDate
+                    ? `KOBIS 공식 전일 확정 집계 기준: ${kobisDate}`
+                    : "KOBIS 박스오피스 동기화 대기"
+                }
+              >
+                {kobisLoading
+                  ? "KOBIS 동기화 중…"
+                  : kobisDate
+                    ? `KOBIS ${kobisDate}`
+                    : "VR 모바일"}
+              </span>
+              {kobisSyncedAt && !kobisLoading && (
+                <span className="font-mono-tabular text-[9px] text-[#34D399]/90 truncate">
+                  최신 갱신{" "}
+                  {new Date(kobisSyncedAt).toLocaleTimeString("ko-KR", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                    timeZone: "Asia/Seoul",
+                  })}{" "}
+                  KST
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -432,9 +463,9 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               type="button"
               onClick={onSyncKobis}
               disabled={kobisLoading}
-              aria-label="KOBIS 박스오피스 동기화"
-              title="KOBIS 박스오피스 동기화"
-              className="holo-chip flex h-8 w-8 items-center justify-center rounded-full text-[#DFD2CC] hover:text-white disabled:opacity-50"
+              aria-label="KOBIS 박스오피스 최신 동기화"
+              title="KOBIS 전일 확정 집계 및 TMDB 최신 카탈로그 즉시 재동기화"
+              className="holo-chip flex h-9 w-9 items-center justify-center rounded-full text-[#DFD2CC] hover:text-white disabled:opacity-50 active:scale-95 transition-transform"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${kobisLoading ? "animate-spin text-[#7DD3FC]" : ""}`} />
             </button>
@@ -1069,11 +1100,14 @@ export const MobileShell: React.FC<MobileShellProps> = ({
               <div className="holo-panel relative overflow-hidden rounded-2xl p-4">
                 <span aria-hidden="true" className="holo-corner-tl" />
                 <span aria-hidden="true" className="holo-corner-tr" />
-                <img
-                  src={activeHeroScene.src}
-                  alt={activeHeroScene.title}
-                  className="absolute inset-0 h-full w-full object-cover opacity-30"
-                />
+                {activeHeroScene.src && (
+                  <img
+                    src={activeHeroScene.src}
+                    alt={activeHeroScene.title}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 h-full w-full object-cover opacity-35"
+                  />
+                )}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0"
@@ -1083,14 +1117,16 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                   }}
                 />
                 <div className="relative z-10 space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-[#F5A88C]">
-                      오늘의 명장면 · {activeHeroScene.workTitle}
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-[#F5A88C] truncate">
+                      {activeHeroScene.rank
+                        ? `박스오피스 ${activeHeroScene.rank}위 · ${activeHeroScene.workTitle}`
+                        : `오늘의 명장면 · ${activeHeroScene.workTitle}`}
                     </span>
                     <button
                       type="button"
                       onClick={onNextHeroScene}
-                      className="inline-flex items-center gap-1 text-[#C9B8B0] hover:text-white"
+                      className="inline-flex shrink-0 items-center gap-1 text-[#C9B8B0] hover:text-white"
                     >
                       <RefreshCw className="h-3 w-3" />
                       다음

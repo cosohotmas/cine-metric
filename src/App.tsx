@@ -143,7 +143,22 @@ const MOOD_SWATCHES: Array<{
   },
 ];
 
-const HERO_SCENES = [
+interface HeroSceneDef {
+  rank?: number;
+  src: string;
+  youtubeId?: string;
+  startSec?: number;
+  channelLabel: string;
+  title: string;
+  tag: string;
+  quote: string;
+  workTitle: string;
+  targetDate?: string;
+  audiCnt?: number;
+  rankDelta?: number;
+}
+
+const HERO_SCENES: HeroSceneDef[] = [
   {
     src: heroTraumaImg,
     youtubeId: "GsHTag-UMvY",
@@ -577,6 +592,7 @@ export default function App() {
   const [ragStats, setRagStats] = useState<RagStatsSummary | null>(null);
   const [kobisDate, setKobisDate] = useState<string | null>(null);
   const [kobisKstDate, setKobisKstDate] = useState<string | null>(null);
+  const [kobisSyncedAt, setKobisSyncedAt] = useState<string | null>(null);
   const [kobisLastFetchedAt, setKobisLastFetchedAt] = useState<number>(0);
   const [kobisLoading, setKobisLoading] = useState(false);
 
@@ -651,6 +667,7 @@ export default function App() {
   >("funScore");
 
   // Dynamic Hero Movie Scenes & Official YouTube Trailer Background state
+  const [heroScenes, setHeroScenes] = useState<HeroSceneDef[]>(HERO_SCENES);
   const [activeSceneIdx, setActiveSceneIdx] = useState(0);
   const [videoBgEnabled, setVideoBgEnabled] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
@@ -778,10 +795,10 @@ export default function App() {
     }
     const intervalMs = videoBgEnabled ? 14000 : 5000;
     const timer = window.setInterval(() => {
-      setActiveSceneIdx((prev) => (prev + 1) % HERO_SCENES.length);
+      setActiveSceneIdx((prev) => (prev + 1) % Math.max(1, heroScenes.length));
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [videoBgEnabled]);
+  }, [videoBgEnabled, heroScenes.length]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.watchLog, JSON.stringify(watchedLog));
@@ -838,16 +855,27 @@ export default function App() {
   const fetchLiveCatalog = useCallback(
     async (force = false) => {
       try {
-        const res = await fetch(`/api/catalog/live${force ? "?force=1" : ""}`);
+        const qs = force ? `?force=1&_t=${Date.now()}` : `?_t=${Date.now()}`;
+        const res = await fetch(`/api/catalog/live${qs}`, { cache: "no-store" });
         const { data } = await safeParseJsonResponse<{
           items?: MediaItem[];
           kobisTargetDate?: string | null;
+          kobisSyncedAt?: string | null;
+          kstDate?: string | null;
           ragStats?: RagStatsSummary;
         }>(res);
         if (res.ok && data && Array.isArray(data.items) && data.items.length > 0) {
           setLiveCatalogItems(data.items);
           if (typeof data.kobisTargetDate === "string" && data.kobisTargetDate) {
-            setKobisDate((prev) => prev ?? data.kobisTargetDate ?? null);
+            setKobisDate((prev) =>
+              force || !prev ? (data.kobisTargetDate ?? prev) : data.kobisTargetDate ?? prev
+            );
+          }
+          if (typeof data.kobisSyncedAt === "string" && data.kobisSyncedAt) {
+            setKobisSyncedAt(data.kobisSyncedAt);
+          }
+          if (typeof data.kstDate === "string" && data.kstDate) {
+            setKobisKstDate(data.kstDate);
           }
         }
         if (res.ok && data?.ragStats && typeof data.ragStats.totalWorks === "number") {
@@ -862,25 +890,49 @@ export default function App() {
     [fetchRagStats]
   );
 
+  const fetchHeroScenes = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/hero/scenes?_t=${Date.now()}`, { cache: "no-store" });
+      const { data } = await safeParseJsonResponse<{ scenes?: HeroSceneDef[] }>(res);
+      if (res.ok && data && Array.isArray(data.scenes) && data.scenes.length > 0) {
+        const merged = data.scenes.map((scene, idx) => ({
+          ...scene,
+          src:
+            scene.src && scene.src.trim().length > 0
+              ? scene.src
+              : HERO_SCENES[idx % HERO_SCENES.length].src,
+        }));
+        setHeroScenes(merged);
+        setActiveSceneIdx((prev) => prev % merged.length);
+      }
+    } catch {
+      // Keep default curated HERO_SCENES when endpoint is unreachable
+    }
+  }, []);
+
   const fetchKobisDaily = useCallback(
     async (force = false) => {
       setKobisLoading(true);
       try {
-        const [res] = await Promise.all([
-          fetch(`/api/kobis/daily${force ? "?force=1" : ""}`),
-          force ? fetchLiveCatalog(true) : Promise.resolve(),
-        ]);
+        const qs = force ? `?force=1&_t=${Date.now()}` : `?_t=${Date.now()}`;
+        const res = await fetch(`/api/kobis/daily${qs}`, { cache: "no-store" });
         const { data } = await safeParseJsonResponse<{
           items?: MediaItem[];
           targetDate?: string;
           kstDate?: string;
+          syncedAt?: string;
         }>(res);
         if (res.ok && data && Array.isArray(data.items)) {
           setKobisItems(data.items);
           setKobisDate(typeof data.targetDate === "string" ? data.targetDate : null);
           setKobisKstDate(typeof data.kstDate === "string" ? data.kstDate : getClientKstDate());
+          setKobisSyncedAt(typeof data.syncedAt === "string" ? data.syncedAt : new Date().toISOString());
           setKobisLastFetchedAt(Date.now());
           void fetchDailySnapshots();
+          void fetchHeroScenes();
+        }
+        if (force) {
+          await fetchLiveCatalog(true);
         }
       } catch {
         // Keep curated catalog available if KOBIS is temporarily unreachable
@@ -888,14 +940,15 @@ export default function App() {
         setKobisLoading(false);
       }
     },
-    [fetchDailySnapshots, fetchLiveCatalog]
+    [fetchDailySnapshots, fetchHeroScenes, fetchLiveCatalog]
   );
 
   useEffect(() => {
     void fetchKobisDaily(false);
     void fetchLiveCatalog(false);
+    void fetchHeroScenes();
     void fetchDailySnapshots();
-  }, [fetchKobisDaily, fetchLiveCatalog, fetchDailySnapshots]);
+  }, [fetchKobisDaily, fetchLiveCatalog, fetchHeroScenes, fetchDailySnapshots]);
 
   // Automatic daily client sync: refresh on KST calendar rollover, 6-hour interval, or tab focus after a new day
   useEffect(() => {
@@ -1866,8 +1919,12 @@ export default function App() {
     }
   };
 
-  const activeHeroScene = HERO_SCENES[activeSceneIdx];
-  const heroEmbedSrc = `https://www.youtube-nocookie.com/embed/${activeHeroScene.youtubeId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${activeHeroScene.youtubeId}&start=${activeHeroScene.startSec}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1`;
+  const safeSceneIdx = activeSceneIdx % Math.max(1, heroScenes.length);
+  const activeHeroScene = heroScenes[safeSceneIdx] ?? HERO_SCENES[0];
+  const activeYoutubeId = activeHeroScene.youtubeId ?? null;
+  const heroEmbedSrc = activeYoutubeId
+    ? `https://www.youtube-nocookie.com/embed/${activeYoutubeId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${activeYoutubeId}&start=${activeHeroScene.startSec ?? 0}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&disablekb=1`
+    : "";
 
   // All 7 Interactive Sections mounted on the Seamless 360° Virtual LED Volume Studio
   const studioWalls: StudioWallDef[] = [
@@ -1881,15 +1938,21 @@ export default function App() {
         <div className="relative h-full w-full overflow-hidden flex items-center bg-[#120D11]">
           {/* Base Crossfading Scene Artwork (Instant visible frame while trailer buffers) */}
           <div className="absolute inset-0">
-            {HERO_SCENES.map((scene, idx) => {
-              const isActive = idx === activeSceneIdx;
+            {heroScenes.map((scene, idx) => {
+              const isActive = idx === safeSceneIdx;
               return (
                 <img
-                  key={scene.src}
+                  key={`${scene.workTitle}-${idx}`}
                   src={scene.src}
                   alt={scene.title}
                   referrerPolicy="no-referrer"
                   aria-hidden={!isActive}
+                  onError={(e) => {
+                    const fallback = HERO_SCENES[idx % HERO_SCENES.length].src;
+                    if (e.currentTarget.src !== fallback) {
+                      e.currentTarget.src = fallback;
+                    }
+                  }}
                   className={`absolute inset-0 h-full w-full object-cover object-center transition-[opacity,transform] duration-[1600ms] ease-in-out ${
                     isActive ? "opacity-100 scale-105" : "opacity-0 scale-100"
                   }`}
@@ -1898,17 +1961,17 @@ export default function App() {
             })}
 
             {/* Official Licensed Distributor YouTube Trailer Background Layer */}
-            {videoBgEnabled && (
+            {videoBgEnabled && activeYoutubeId && (
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
                 <iframe
-                  key={activeHeroScene.youtubeId}
+                  key={activeYoutubeId}
                   src={heroEmbedSrc}
                   title={`${activeHeroScene.workTitle} 공식 예고편 명장면`}
                   allow="autoplay; encrypted-media; picture-in-picture"
                   referrerPolicy="strict-origin-when-cross-origin"
-                  onLoad={() => setVideoLoadedId(activeHeroScene.youtubeId)}
+                  onLoad={() => setVideoLoadedId(activeYoutubeId)}
                   className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[132%] h-[132%] border-0 transition-opacity duration-1000 ${
-                    videoLoadedId === activeHeroScene.youtubeId ? "opacity-100" : "opacity-0"
+                    videoLoadedId === activeYoutubeId ? "opacity-100" : "opacity-0"
                   }`}
                 />
               </div>
@@ -1928,6 +1991,14 @@ export default function App() {
           {/* Edge-to-Edge Digital Screen HUD Top Strip */}
           <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between px-16 pt-6 text-xs">
             <div className="inline-flex items-center gap-2.5 rounded-full bg-[#1C1419]/85 border border-white/15 px-3.5 py-1.5 text-[#DFD2CC]">
+              {activeHeroScene.rank && (
+                <>
+                  <span className="font-mono-tabular font-bold text-[#7DD3FC]">
+                    TOP {activeHeroScene.rank}
+                  </span>
+                  <span aria-hidden="true" className="text-white/30">·</span>
+                </>
+              )}
               <span className="font-mono-tabular font-bold text-[#F09472]">
                 {activeHeroScene.workTitle}
               </span>
@@ -1935,23 +2006,25 @@ export default function App() {
               <span>{activeHeroScene.channelLabel}</span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setVideoBgEnabled((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#1C1419]/85 border border-white/15 px-3.5 py-1.5 text-[11px] font-medium text-[#FAF3EE] hover:border-[#F09472]/60 hover:text-white transition-all"
-            >
-              {videoBgEnabled ? (
-                <>
-                  <ImageIcon className="h-3.5 w-3.5 text-[#F09472]" />
-                  <span>스틸컷 배경 전환</span>
-                </>
-              ) : (
-                <>
-                  <Film className="h-3.5 w-3.5 text-[#F09472]" />
-                  <span>유튜브 명장면 재생</span>
-                </>
-              )}
-            </button>
+            {activeYoutubeId && (
+              <button
+                type="button"
+                onClick={() => setVideoBgEnabled((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1C1419]/85 border border-white/15 px-3.5 py-1.5 text-[11px] font-medium text-[#FAF3EE] hover:border-[#F09472]/60 hover:text-white transition-all"
+              >
+                {videoBgEnabled ? (
+                  <>
+                    <ImageIcon className="h-3.5 w-3.5 text-[#F09472]" />
+                    <span>스틸컷 배경 전환</span>
+                  </>
+                ) : (
+                  <>
+                    <Film className="h-3.5 w-3.5 text-[#F09472]" />
+                    <span>유튜브 명장면 재생</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
 
           {/* Main Foreground Typography & Kinetic Floating Quote Note */}
@@ -2005,20 +2078,20 @@ export default function App() {
               {/* Dynamic Scene / Trailer Switcher */}
               <div className="mt-9 flex items-center gap-3.5 text-xs text-[#C9B8B0]">
                 <span className="font-mono-tabular font-bold text-[#F09472]">
-                  {String(activeSceneIdx + 1).padStart(2, "0")}/{String(HERO_SCENES.length).padStart(2, "0")}
+                  {String(safeSceneIdx + 1).padStart(2, "0")}/{String(heroScenes.length).padStart(2, "0")}
                 </span>
                 <span className="font-display font-bold text-[#FAF3EE]">
                   {activeHeroScene.title}
                 </span>
                 <div className="flex items-center gap-1.5 ml-1">
-                  {HERO_SCENES.map((scene, idx) => (
+                  {heroScenes.map((scene, idx) => (
                     <button
-                      key={scene.youtubeId}
+                      key={`${scene.workTitle}-${idx}`}
                       type="button"
                       onClick={() => setActiveSceneIdx(idx)}
-                      aria-label={`${scene.workTitle} 예고편 보기`}
+                      aria-label={`${scene.workTitle} 보기`}
                       className={`h-1.5 rounded-full transition-all duration-300 ${
-                        idx === activeSceneIdx
+                        idx === safeSceneIdx
                           ? "w-7 bg-[#F09472]"
                           : "w-2 bg-white/30 hover:bg-[#F09472]/70"
                       }`}
@@ -2053,11 +2126,11 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveSceneIdx((prev) => (prev + 1) % HERO_SCENES.length)}
+                    onClick={() => setActiveSceneIdx((prev) => (prev + 1) % Math.max(1, heroScenes.length))}
                     className="inline-flex items-center gap-1 text-[#C9B8B0] hover:text-[#FAF3EE] shrink-0"
                   >
                     <RefreshCw className="h-3 w-3" />
-                    <span>다음 영상</span>
+                    <span>다음 작품</span>
                   </button>
                 </div>
               </aside>
@@ -2909,11 +2982,12 @@ export default function App() {
           onGoogleSignIn={handleGoogleSignIn}
           onGoogleSignOut={handleGoogleSignOut}
           kobisDate={kobisDate}
+          kobisSyncedAt={kobisSyncedAt}
           kobisLoading={kobisLoading}
           onSyncKobis={() => void fetchKobisDaily(true)}
-          heroScenes={HERO_SCENES}
-          activeSceneIdx={activeSceneIdx}
-          onNextHeroScene={() => setActiveSceneIdx((prev) => (prev + 1) % HERO_SCENES.length)}
+          heroScenes={heroScenes}
+          activeSceneIdx={safeSceneIdx}
+          onNextHeroScene={() => setActiveSceneIdx((prev) => (prev + 1) % Math.max(1, heroScenes.length))}
           catalog={catalog}
           ragStats={ragStats}
           unwatchedCatalog={unwatchedCatalog}
@@ -3152,7 +3226,16 @@ export default function App() {
                   disabled={kobisLoading}
                   title={
                     kobisDate
-                      ? `매일 자동 동기화 활성화 (${kobisDate} 기준) · 클릭 시 즉시 재동기화`
+                      ? `KOBIS 전일 확정 집계 (${kobisDate})${
+                          kobisSyncedAt
+                            ? ` · 최근 갱신 ${new Date(kobisSyncedAt).toLocaleTimeString("ko-KR", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                hour12: false,
+                                timeZone: "Asia/Seoul",
+                              })} KST`
+                            : ""
+                        } · 클릭 시 즉시 재동기화`
                       : "매일 자동 동기화 · 클릭 시 즉시 재동기화"
                   }
                   className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
@@ -3183,15 +3266,21 @@ export default function App() {
             <div className="relative min-h-[540px] lg:min-h-[600px] flex items-center bg-[#181115]">
             {/* Crossfading Scene Fallback + Official YouTube Trailer Background */}
             <div className="absolute inset-0">
-              {HERO_SCENES.map((scene, idx) => {
-                const isActive = idx === activeSceneIdx;
+              {heroScenes.map((scene, idx) => {
+                const isActive = idx === safeSceneIdx;
                 return (
                   <img
-                    key={scene.src}
+                    key={`${scene.workTitle}-${idx}`}
                     src={scene.src}
                     alt={scene.title}
                     referrerPolicy="no-referrer"
                     aria-hidden={!isActive}
+                    onError={(e) => {
+                      const fallback = HERO_SCENES[idx % HERO_SCENES.length].src;
+                      if (e.currentTarget.src !== fallback) {
+                        e.currentTarget.src = fallback;
+                      }
+                    }}
                     className={`absolute inset-0 h-full w-full object-cover object-center transition-[opacity,transform] duration-[1600ms] ease-in-out will-change-[opacity,transform] ${
                       isActive ? "opacity-100 scale-105" : "opacity-0 scale-100"
                     }`}
@@ -3199,17 +3288,17 @@ export default function App() {
                 );
               })}
 
-              {videoBgEnabled && (
+              {videoBgEnabled && activeYoutubeId && (
                 <div className="pointer-events-none absolute inset-0 overflow-hidden">
                   <iframe
-                    key={activeHeroScene.youtubeId}
+                    key={activeYoutubeId}
                     src={heroEmbedSrc}
                     title={`${activeHeroScene.workTitle} 공식 예고편 명장면`}
                     allow="autoplay; encrypted-media; picture-in-picture"
                     referrerPolicy="strict-origin-when-cross-origin"
-                    onLoad={() => setVideoLoadedId(activeHeroScene.youtubeId)}
+                    onLoad={() => setVideoLoadedId(activeYoutubeId)}
                     className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[132%] h-[132%] border-0 transition-opacity duration-1000 ${
-                      videoLoadedId === activeHeroScene.youtubeId ? "opacity-100" : "opacity-0"
+                      videoLoadedId === activeYoutubeId ? "opacity-100" : "opacity-0"
                     }`}
                   />
                 </div>
@@ -3287,22 +3376,22 @@ export default function App() {
                   <div className="mt-10 flex flex-wrap items-center gap-4 text-xs text-[#5C4C47]">
                     <div className="flex items-center gap-2">
                       <span className="font-mono-tabular font-semibold text-[#8F2F45]">
-                        {String(activeSceneIdx + 1).padStart(2, "0")}/{String(HERO_SCENES.length).padStart(2, "0")}
+                        {String(safeSceneIdx + 1).padStart(2, "0")}/{String(heroScenes.length).padStart(2, "0")}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-display font-bold text-[#2E2320]">
-                        {HERO_SCENES[activeSceneIdx].title}
+                        {activeHeroScene.title}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5" role="tablist" aria-label="배경 명장면 전환">
-                      {HERO_SCENES.map((scene, idx) => (
+                      {heroScenes.map((scene, idx) => (
                         <button
-                          key={scene.src}
+                          key={`${scene.workTitle}-${idx}`}
                           type="button"
                           onClick={() => setActiveSceneIdx(idx)}
                           aria-label={`${scene.title} 장면 보기`}
                           className={`h-1.5 rounded-full transition-all duration-300 ${
-                            idx === activeSceneIdx
+                            idx === safeSceneIdx
                               ? "w-6 bg-[#A13D54]"
                               : "w-2 bg-[#C9B3A9]/80 hover:bg-[#A13D54]/60"
                           }`}
@@ -3322,24 +3411,28 @@ export default function App() {
                       aria-hidden="true"
                       className="mx-auto -mt-9 mb-4 h-4 w-12 rounded-sm border border-[#E5B8C2] bg-[#F5D6DD]"
                     />
-                    <p className="text-xs font-semibold text-[#A13D54]">오늘의 명장면 한마디</p>
+                    <p className="text-xs font-semibold text-[#A13D54]">
+                      {activeHeroScene.rank
+                        ? `박스오피스 ${activeHeroScene.rank}위 · 오늘의 한마디`
+                        : "오늘의 명장면 한마디"}
+                    </p>
                     <blockquote className="font-display mt-3 text-[17px] leading-relaxed text-[#2E2320]">
-                      “{HERO_SCENES[activeSceneIdx].quote}”
+                      “{activeHeroScene.quote}”
                     </blockquote>
                     <div className="mt-5 flex items-center justify-between border-t border-[#EFE5DE] pt-3 text-xs text-[#73625C]">
                       <button
                         type="button"
                         onClick={() => {
-                          const match = catalog.find((c) => c.title === HERO_SCENES[activeSceneIdx].workTitle);
+                          const match = catalog.find((c) => c.title === activeHeroScene.workTitle);
                           if (match) setSelectedItem(match);
                         }}
                         className="font-medium text-[#5C4C47] hover:text-[#8F2F45] transition-colors truncate"
                       >
-                        {HERO_SCENES[activeSceneIdx].workTitle}
+                        {activeHeroScene.workTitle}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setActiveSceneIdx((prev) => (prev + 1) % HERO_SCENES.length)}
+                        onClick={() => setActiveSceneIdx((prev) => (prev + 1) % Math.max(1, heroScenes.length))}
                         className="inline-flex items-center gap-1 text-[#5C4C47] hover:text-[#2E2320] transition-colors shrink-0"
                       >
                         <RefreshCw className="h-3 w-3" />

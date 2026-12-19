@@ -64,13 +64,14 @@ export const CommerceAndChannelSection: React.FC<CommerceAndChannelSectionProps>
               compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
             }`}
           >
-            {watchLinks.map((link) => (
+            {watchLinks.map((link, idx) => (
               <a
                 key={link.id}
                 href={link.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="group flex items-center justify-between gap-2.5 rounded-xl border border-[#34D399]/25 bg-[#34D399]/[0.06] px-3 py-2.5 hover:border-[#34D399]/60 hover:bg-[#34D399]/[0.12] transition-colors"
+                style={{ "--stagger-idx": idx } as React.CSSProperties}
+                className="cinema-stagger-item group min-h-[52px] flex items-center justify-between gap-2.5 rounded-xl border border-[#34D399]/30 bg-gradient-to-r from-[#34D399]/[0.09] to-[#38BDF8]/[0.04] px-3.5 py-2.5 hover:border-[#34D399]/70 hover:bg-[#34D399]/[0.14] active:scale-[0.98] transition-all"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   {getCategoryIcon(link.category)}
@@ -83,7 +84,7 @@ export const CommerceAndChannelSection: React.FC<CommerceAndChannelSectionProps>
                     </div>
                   </div>
                 </div>
-                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA6BD] group-hover:text-[#34D399]" />
+                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA6BD] group-hover:text-[#34D399] transition-transform group-hover:translate-x-0.5" />
               </a>
             ))}
           </div>
@@ -99,13 +100,14 @@ export const CommerceAndChannelSection: React.FC<CommerceAndChannelSectionProps>
             compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
           }`}
         >
-          {commerceLinks.map((link) => (
+          {commerceLinks.map((link, idx) => (
             <a
               key={link.id}
               href={link.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="group flex items-center justify-between gap-2.5 rounded-xl border border-white/12 bg-white/[0.03] px-3 py-2.5 hover:border-[#F09472]/55 hover:bg-white/[0.06] transition-colors"
+              style={{ "--stagger-idx": idx + watchLinks.length } as React.CSSProperties}
+              className="cinema-stagger-item group min-h-[52px] flex items-center justify-between gap-2.5 rounded-xl border border-white/14 bg-gradient-to-r from-white/[0.05] to-[#F09472]/[0.04] px-3.5 py-2.5 hover:border-[#F09472]/65 hover:bg-white/[0.08] active:scale-[0.98] transition-all"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 {getCategoryIcon(link.category)}
@@ -118,7 +120,7 @@ export const CommerceAndChannelSection: React.FC<CommerceAndChannelSectionProps>
                   </div>
                 </div>
               </div>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA6BD] group-hover:text-[#F5A88C]" />
+              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#9AA6BD] group-hover:text-[#F5A88C] transition-transform group-hover:translate-x-0.5" />
             </a>
           ))}
         </div>
