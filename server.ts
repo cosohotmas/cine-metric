@@ -17,9 +17,11 @@ import {
 } from "./server/nsmcTagger";
 import {
   buildHeroScenesFromKobis,
+  enrichHeroScenesWithTrailers,
   getHeroScenesState,
   saveHeroScenes,
   timingSafeBearerCheck,
+  type TrailerResolverDeps,
 } from "./server/heroSync";
 import type { GenreOption, MediaItem, PlatformName, RagEvidenceRef } from "./src/types/media";
 
@@ -389,6 +391,43 @@ let kobisInFlight: Promise<{
   items: unknown[];
 }> | null = null;
 
+function getHeroTrailerDeps(): TrailerResolverDeps {
+  return {
+    getAiClient: () => {
+      const client = getAiClientSafe();
+      if (!client) return undefined;
+      return client as unknown as ReturnType<NonNullable<TrailerResolverDeps["getAiClient"]>>;
+    },
+    resolveTmdbTrailer: async (item: MediaItem) => {
+      const tmdbId = item.tmdbMeta?.tmdbId;
+      if (!tmdbId || !getTmdbAuth()) return null;
+      const kind = item.tmdbMeta?.mediaType === "tv" ? "tv" : "movie";
+      for (const lang of ["ko-KR", "en-US"]) {
+        const data = await fetchTmdbJson<{
+          results?: Array<{
+            key?: string;
+            site?: string;
+            type?: string;
+            official?: boolean;
+          }>;
+        }>(`/${kind}/${tmdbId}/videos`, { language: lang });
+        const results = data?.results ?? [];
+        const picked =
+          results.find((v) => v.site === "YouTube" && v.official && v.type === "Trailer" && v.key) ||
+          results.find((v) => v.site === "YouTube" && v.type === "Trailer" && v.key) ||
+          results.find((v) => v.site === "YouTube" && v.type === "Teaser" && v.key);
+        if (picked?.key) {
+          return {
+            youtubeId: picked.key,
+            channelLabel: lang === "ko-KR" ? "TMDB 공식 예고편 (KR)" : "TMDB Official Trailer",
+          };
+        }
+      }
+      return null;
+    },
+  };
+}
+
 async function syncKobisDaily(force = false) {
   const todayKst = getKstDateString();
   if (
@@ -710,6 +749,13 @@ async function syncKobisDaily(force = false) {
     const heroScenes = buildHeroScenesFromKobis(items, targetDate);
     if (heroScenes.length > 0) {
       saveHeroScenes(heroScenes, targetDate, snapshot.syncedAt, "kobis_live");
+      void enrichHeroScenesWithTrailers(heroScenes, items, getHeroTrailerDeps())
+        .then((withTrailers) => {
+          saveHeroScenes(withTrailers, targetDate, snapshot.syncedAt, "kobis_live");
+        })
+        .catch(() => {
+          // Keep poster-only hero scenes if trailer enrichment temporarily fails
+        });
     }
     return snapshot;
   };
@@ -1954,7 +2000,7 @@ export async function createApp(): Promise<express.Express> {
     }
   });
 
-  // Hero scenes ordered by live KOBIS daily box office rankings
+  // Hero scenes ordered by live KOBIS daily box office rankings (with auto official YouTube trailers)
   app.get("/api/hero/scenes", async (_req, res) => {
     try {
       let state = getHeroScenesState();
@@ -1962,7 +2008,23 @@ export async function createApp(): Promise<express.Express> {
         const synced = await syncKobisDaily(false);
         const built = buildHeroScenesFromKobis(synced.items as MediaItem[], synced.targetDate);
         if (built.length > 0) {
-          state = saveHeroScenes(built, synced.targetDate, synced.syncedAt, "kobis_live");
+          const withTrailers = await enrichHeroScenesWithTrailers(
+            built,
+            synced.items as MediaItem[],
+            getHeroTrailerDeps()
+          );
+          state = saveHeroScenes(withTrailers, synced.targetDate, synced.syncedAt, "kobis_live");
+        }
+      } else if (state.scenes.some((s) => !s.youtubeId)) {
+        const sourceItems = (kobisCache?.items as MediaItem[]) ?? [];
+        const withTrailers = await enrichHeroScenesWithTrailers(
+          state.scenes,
+          sourceItems,
+          getHeroTrailerDeps()
+        );
+        const anyAdded = withTrailers.some((s, i) => s.youtubeId && !state.scenes[i]?.youtubeId);
+        if (anyAdded && state.targetDate && state.syncedAt) {
+          state = saveHeroScenes(withTrailers, state.targetDate, state.syncedAt, state.source === "kobis_cron" ? "kobis_cron" : "kobis_live");
         }
       }
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
@@ -1981,7 +2043,7 @@ export async function createApp(): Promise<express.Express> {
     }
   });
 
-  // Automated Cron Endpoint: sync KOBIS box office and reorder Hero TOP 5
+  // Automated Cron Endpoint: sync KOBIS box office, reorder Hero TOP 5, and resolve official trailers
   const handleHeroCronSync = async (req: express.Request, res: express.Response) => {
     const cronSecret = process.env.CRON_SECRET?.trim();
     const authHeader = req.header("authorization");
@@ -2018,7 +2080,12 @@ export async function createApp(): Promise<express.Express> {
     try {
       const synced = await syncKobisDaily(true);
       const built = buildHeroScenesFromKobis(synced.items as MediaItem[], synced.targetDate);
-      const saved = saveHeroScenes(built, synced.targetDate, synced.syncedAt, "kobis_cron");
+      const withTrailers = await enrichHeroScenesWithTrailers(
+        built,
+        synced.items as MediaItem[],
+        getHeroTrailerDeps()
+      );
+      const saved = saveHeroScenes(withTrailers, synced.targetDate, synced.syncedAt, "kobis_cron");
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.json({
@@ -2026,6 +2093,7 @@ export async function createApp(): Promise<express.Express> {
         targetDate: saved.targetDate,
         syncedAt: saved.syncedAt,
         count: saved.scenes.length,
+        trailersLinked: saved.scenes.filter((s) => Boolean(s.youtubeId)).length,
         topTitles: saved.scenes.map((s) => `${s.rank}위 ${s.workTitle}`),
         scenes: saved.scenes,
       });

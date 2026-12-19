@@ -1,6 +1,8 @@
 import "dotenv/config";
+import { GoogleGenAI } from "@google/genai";
 import {
   buildHeroScenesFromKobis,
+  enrichHeroScenesWithTrailers,
   getHeroCacheFilePath,
   saveHeroScenes,
 } from "../server/heroSync";
@@ -203,7 +205,30 @@ async function main() {
     };
   });
 
-  const scenes = buildHeroScenesFromKobis(items, targetDate);
+  const rawScenes = buildHeroScenesFromKobis(items, targetDate);
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const scenes = await enrichHeroScenesWithTrailers(rawScenes, items, {
+    getAiClient: () => {
+      if (!apiKey || apiKey === "MY_GEMINI_API_KEY") return undefined;
+      return new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      }) as unknown as {
+        interactions: {
+          create: (params: Record<string, unknown>) => Promise<{
+            output_text?: string;
+            steps?: Array<{
+              type?: string;
+              content?: Array<{
+                type?: string;
+                annotations?: Array<{ type?: string; url?: string; title?: string }>;
+              }>;
+            }>;
+          }>;
+        };
+      };
+    },
+  });
   const syncedAt = new Date().toISOString();
   saveHeroScenes(scenes, targetDate, syncedAt, "kobis_cron");
 
@@ -212,8 +237,9 @@ async function main() {
     mode: "direct_kobis",
     targetDate,
     syncedAt,
+    trailersLinked: scenes.filter((s) => Boolean(s.youtubeId)).length,
     cacheFile: getHeroCacheFilePath(),
-    topTitles: scenes.map((s) => `${s.rank}위 ${s.workTitle}`),
+    topTitles: scenes.map((s) => `${s.rank}위 ${s.workTitle}${s.youtubeId ? ` (${s.youtubeId})` : ""}`),
   };
 
   if (process.argv.includes("--json")) {
