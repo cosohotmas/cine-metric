@@ -2102,15 +2102,22 @@ export default function App() {
             </div>
 
             <div className="col-span-5 flex justify-end">
-              <aside className="animate-kinetic-float relative w-full max-w-[310px] rounded-2xl border border-white/15 bg-[#1D1519]/90 p-6 shadow-2xl">
-                <div
-                  aria-hidden="true"
-                  className="mx-auto -mt-9 mb-4 h-3.5 w-14 rounded-full border border-[#F09472]/40 bg-gradient-to-r from-[#E0647B]/70 to-[#F09472]/70"
-                />
-                <p className="text-xs font-semibold text-[#F5A88C]">오늘의 명장면 한마디</p>
-                <blockquote className="font-display mt-2.5 text-[17px] leading-relaxed text-[#FAF3EE]">
-                  “{activeHeroScene.quote}”
-                </blockquote>
+              <div className="quote-float-wrap animate-kinetic-float w-full max-w-[310px]">
+                <aside className="quote-slate-card group w-full rounded-2xl border border-white/15 bg-[#1D1519]/92 p-6 shadow-2xl hover:border-[#F09472]/65 hover:bg-[#23191F]/96 hover:shadow-[0_20px_48px_rgba(224,100,123,0.28),0_0_0_1px_rgba(240,148,114,0.35)]">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
+                  >
+                    <div className="quote-slate-sheen" />
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="quote-slate-clip relative z-10 mx-auto -mt-9 mb-4 h-3.5 w-14 rounded-full border border-[#F09472]/50 bg-gradient-to-r from-[#E0647B]/85 to-[#F09472]/85 shadow-[0_4px_12px_rgba(224,100,123,0.38)]"
+                  />
+                  <p className="relative z-10 text-xs font-semibold text-[#F5A88C]">오늘의 명장면 한마디</p>
+                  <blockquote className="relative z-10 font-display mt-2.5 text-[17px] leading-relaxed text-[#FAF3EE]">
+                    “{activeHeroScene.quote}”
+                  </blockquote>
                 <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-3 text-xs text-[#C9B8B0]">
                   <button
                     type="button"
@@ -2129,11 +2136,12 @@ export default function App() {
                     onClick={() => setActiveSceneIdx((prev) => (prev + 1) % Math.max(1, heroScenes.length))}
                     className="inline-flex items-center gap-1 text-[#C9B8B0] hover:text-[#FAF3EE] shrink-0"
                   >
-                    <RefreshCw className="h-3 w-3" />
+                    <RefreshCw className="h-3 w-3 transition-transform duration-300 group-hover:rotate-45" />
                     <span>다음 작품</span>
                   </button>
                 </div>
               </aside>
+              </div>
             </div>
           </div>
 
@@ -3405,18 +3413,24 @@ export default function App() {
                 <div className="lg:col-span-5 flex lg:justify-end">
                   <aside
                     aria-label="오늘의 작품 한마디"
-                    className="relative w-full max-w-[300px] rotate-1 rounded-2xl border border-[#E8DCD4] bg-[#FFFDF9]/95 p-6 shadow-md backdrop-blur-sm transition-transform duration-200 hover:rotate-0"
+                    className="quote-slate-card group w-full max-w-[300px] rounded-2xl border border-[#E8DCD4] bg-[#FFFDF9]/95 p-6 shadow-md backdrop-blur-sm hover:border-[#D98A9A] hover:shadow-[0_18px_36px_rgba(161,61,84,0.16)]"
                   >
                     <div
                       aria-hidden="true"
-                      className="mx-auto -mt-9 mb-4 h-4 w-12 rounded-sm border border-[#E5B8C2] bg-[#F5D6DD]"
+                      className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
+                    >
+                      <div className="quote-slate-sheen quote-slate-sheen-light" />
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="quote-slate-clip relative z-10 mx-auto -mt-9 mb-4 h-4 w-12 rounded-sm border border-[#E5B8C2] bg-[#F5D6DD] shadow-xs"
                     />
-                    <p className="text-xs font-semibold text-[#A13D54]">
+                    <p className="relative z-10 text-xs font-semibold text-[#A13D54]">
                       {activeHeroScene.rank
                         ? `박스오피스 ${activeHeroScene.rank}위 · 오늘의 한마디`
                         : "오늘의 명장면 한마디"}
                     </p>
-                    <blockquote className="font-display mt-3 text-[17px] leading-relaxed text-[#2E2320]">
+                    <blockquote className="relative z-10 font-display mt-3 text-[17px] leading-relaxed text-[#2E2320]">
                       “{activeHeroScene.quote}”
                     </blockquote>
                     <div className="mt-5 flex items-center justify-between border-t border-[#EFE5DE] pt-3 text-xs text-[#73625C]">
